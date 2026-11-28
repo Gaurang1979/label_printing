@@ -74,6 +74,8 @@ frappe.pages['label-printing-home'].on_page_load = function (wrapper) {
             { label: __('Templates'), icon: 'file', run: () => frappe.set_route('List', 'Label Template') },
             { label: __('Printers'), icon: 'setting-gear', run: () => frappe.set_route('List', 'Manage Printer') },
             { label: __('Print log'), icon: 'list', run: () => frappe.set_route('List', 'Label Print Log') },
+            data.can_manage && { label: __('Printer rules'), icon: 'branch', run: () => frappe.set_route('List', 'Label Printer Rule') },
+            data.can_manage && { label: __('Settings (GS1 / SSCC)'), icon: 'setting', run: () => frappe.set_route('Form', 'Label Printing Settings') },
         ].filter(Boolean);
         const $a = $root.find('.lph-actions').empty();
         items.forEach(it => $(`<div class="lph-action">${frappe.utils.icon(it.icon, 'sm')}<span>${esc(it.label)}</span></div>`).on('click', it.run).appendTo($a));

@@ -56,6 +56,18 @@ def _barcode_data_uri(value, barcode_type='Code 128', show_text=True):
     return 'data:image/png;base64,' + base64.b64encode(buf.getvalue()).decode()
 
 
+def _gs1_128_data_uri(el, show_text=True):
+    try:
+        import barcode as barcode_lib
+        from barcode.writer import ImageWriter
+    except ImportError:
+        frappe.throw(_('PDF barcodes need the python-barcode package on the server.') + ' ' + INSTALL_HINT)
+    data = ''.join(ai + value for ai, value in el['gs1_parts'])
+    buf = io.BytesIO()
+    barcode_lib.get('gs1_128', data, writer=ImageWriter()).write(buf, options={'write_text': False, 'quiet_zone': 1})
+    return 'data:image/png;base64,' + base64.b64encode(buf.getvalue()).decode()
+
+
 def _qr_data_uri(value):
     try:
         import qrcode
@@ -122,7 +134,16 @@ def render_elements_html(template, elements):
                 style += f"background:#000;color:#fff;min-height:{max(el['h'], font_mm):.2f}mm;"
             parts.append(f'<div style="{style}">{frappe.utils.escape_html(el["text"])}</div>')
 
+        elif kind == 'DataMatrix' and el.get('gs1'):
+            frappe.throw(_('GS1 DataMatrix is not supported for PDF/normal-printer output yet (thermal printing supports it).'))
+
         elif kind == 'Barcode':
+            if el.get('gs1'):
+                # Code 128 with a leading FNC1; python-barcode adds it for 'gs1_128'.
+                # Place variable-length identifiers last: no separator is inserted.
+                uri = _gs1_128_data_uri(el, el['show_text'])
+                parts.append(f"<img src=\"{uri}\" style=\"{style}width:{el['w'] or 30}mm;height:{el['h'] or 12}mm\">")
+                continue
             uri = _barcode_data_uri(el['value'], el['barcode_type'], el['show_text'])
             parts.append(f"<img src=\"{uri}\" style=\"{style}width:{el['w'] or 30}mm;height:{el['h'] or 12}mm\">")
 
@@ -152,7 +173,8 @@ def render_elements_html(template, elements):
 
 
 def render_label_html(template, parent, row=None, serial_no=None, label_no=1, label_count=1):
-    return render_elements_html(template, resolve_template(template, LabelContext(parent, row, serial_no, label_no, label_count)))
+    ctx = LabelContext(parent, row, serial_no, label_no, label_count, allocate=True)
+    return render_elements_html(template, resolve_template(template, ctx, strict=True))
 
 
 def render_job_pdf(template, source, rows, all_rows=None):

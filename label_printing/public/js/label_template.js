@@ -12,6 +12,17 @@ frappe.ui.form.on('Label Template', {
         frm.add_custom_button(__('Use a Stock Size'), () => label_printing.pick_stock_size(frm));
         if (frm.is_new()) frm.add_custom_button(__('Start from a Starter'), () => label_printing.new_from_starter());
         if (!frm.is_new()) {
+            frm.add_custom_button(__('Version History'), () => label_printing.show_versions(frm));
+            const approver = frappe.user.has_role('Label Printing Administrator') || frappe.user.has_role('System Manager');
+            const set_status = status => frm.set_value('status', status).then(() => frm.save());
+            if (frm.doc.status === 'Draft') frm.add_custom_button(__('Submit for Approval'), () => set_status('Pending Approval'));
+            if (approver && ['Draft', 'Pending Approval'].includes(frm.doc.status)) {
+                frm.add_custom_button(__('Approve and Activate'), () => set_status('Active')).removeClass('btn-default').addClass('btn-primary');
+            }
+            const color = {Active: 'green', Draft: 'orange', 'Pending Approval': 'blue', Archived: 'gray'}[frm.doc.status] || 'gray';
+            frm.page.set_indicator(__(frm.doc.status) + ' · v' + (frm.doc.version || 1), color);
+        }
+        if (!frm.is_new()) {
             frm.add_custom_button(__('Validate Layout'), () => label_printing.validate_layout(frm), __('Design'));
         }
     },
@@ -141,6 +152,34 @@ label_printing.pick_stock_size = async function(frm) {
             const outside = (frm.doc.objects || []).filter(o => flt(o.x_mm) + flt(o.width_mm) > size.width || flt(o.y_mm) + flt(o.height_mm) > size.height).length;
             if (outside) frappe.msgprint(__('{0} object(s) now extend beyond the label. Move or resize them in the designer.', [outside]));
         },
+    });
+    d.show();
+};
+
+// Version history: every saved layout change is kept; any version can be
+// restored (it becomes a new version).
+label_printing.show_versions = async function(frm) {
+    const rows = await frappe.call({method: 'label_printing.governance.get_versions', args: {template: frm.doc.name}}).then(r => r.message || []);
+    const d = new frappe.ui.Dialog({title: __('Version history - {0}', [frm.doc.name]), fields: [{fieldtype: 'HTML', fieldname: 'body'}]});
+    const $b = d.fields_dict.body.$wrapper;
+    if (!rows.length) $b.html(`<p class="text-muted">${__('No versions stored yet. A version is kept each time the layout is saved.')}</p>`);
+    rows.forEach((row, index) => {
+        const $row = $(`<div style="display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--border-color)">
+            <b style="min-width:42px">v${cint(row.version)}</b>
+            <div style="flex:1"><div>${frappe.utils.escape_html(row.status || '')}${index === 0 ? ' · ' + __('current') : ''}</div>
+            <div class="text-muted" style="font-size:12px">${frappe.utils.escape_html(row.saved_by || '')} · ${frappe.datetime.str_to_user(row.saved_on)}</div></div>
+            ${index === 0 ? '' : `<button type="button" class="btn btn-xs btn-default">${__('Restore')}</button>`}</div>`);
+        $row.find('button').on('click', () => {
+            if (frm.is_dirty()) return frappe.msgprint(__('Save or discard your changes first.'));
+            frappe.confirm(__('Restore the layout of version {0}? It is saved as a new version.', [cint(row.version)]), async () => {
+                const out = await frappe.call({method: 'label_printing.governance.restore_version', args: {template: frm.doc.name, version_name: row.name}}).then(r => r.message);
+                d.hide();
+                await frm.reload_doc();
+                if (frm.__lp_designer_handle) frm.__lp_designer_handle.refresh();
+                frappe.show_alert({message: __('Restored as version {0} ({1})', [out.version, __(out.status)]), indicator: 'green'});
+            });
+        });
+        $b.append($row);
     });
     d.show();
 };

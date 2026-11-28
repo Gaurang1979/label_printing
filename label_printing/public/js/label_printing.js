@@ -317,7 +317,7 @@ label_printing.resolve_row_identities = async function(row, parent_name) {
 //  - Per-row / per-serial template: opens the Print Label tool with this
 //    document and template already chosen, to pick rows / serials.
 label_printing._button_cache = {};
-label_printing.LABEL_DOCTYPES = ["Label Template", "Label Template Object", "Manage Printer", "Label Print Job", "Label Print Job Item", "Label Print Log"];
+label_printing.LABEL_DOCTYPES = ["Label Template", "Label Template Object", "Manage Printer", "Label Print Job", "Label Print Job Item", "Label Print Log", "Label Template Version", "Label Printer Rule", "Label Printing Settings", "Label SSCC"];
 
 label_printing.get_print_buttons = function(doctype) {
     if (!label_printing._button_cache[doctype]) {
@@ -363,7 +363,7 @@ label_printing.add_form_buttons = async function(frm) {
     const templates = await label_printing.get_print_buttons(frm.doctype);
     label_printing.register_auto_print(frm.doctype, templates);
     if (!templates.length || !frm.doc || frm.doc.name !== docname || frm.is_new()) return;
-    templates.forEach(t => {
+    templates.filter(t => label_printing.matches(t.print_condition, frm.doc)).forEach(t => {
         frm.add_custom_button(t.print_button_label || t.name, () => {
             if (frm.is_dirty()) return frappe.msgprint(__("Save the document before printing labels."));
             if (t.source_child_table) {
@@ -481,7 +481,8 @@ label_printing.register_auto_print = function(doctype, templates) {
             const current = (await label_printing.get_print_buttons(doctype)).filter(t => cint(t.auto_print_on_submit));
             for (const t of current) {
                 try {
-                    const printer = await frappe.call({method:"label_printing.api.get_printer", args:{printer:t.printer}}).then(r=>r.message);
+                    if (!label_printing.matches(t.print_condition, frm.doc)) continue;
+                    const printer = await frappe.call({method:"label_printing.governance.resolve_printer_for", args:{template:t.name, source_doctype:doctype, source_name:frm.doc.name}}).then(r=>r.message);
                     if (!printer || printer.connection_type === label_printing.SERVER_CONNECTION) continue; // the server prints these
                     await label_printing.batch_print(doctype, [frm.doc.name], t.name, "zebra", {quiet: true});
                 } catch (e) { console.error(e); }
@@ -513,4 +514,38 @@ label_printing.new_from_starter = async function() {
         },
     });
     d.show();
+};
+
+// Client-side twin of layout.evaluate_condition, for a template's "Use
+// This Template Only When" against the open form (document fields only;
+// linked-document conditions are decided on the server and count as a
+// match here). Malformed text counts as a match, as on the server.
+label_printing.matches = function(expression, doc) {
+    expression = (expression || "").trim();
+    if (!expression || !doc) return true;
+    const number = v => { const n = parseFloat(String(v).replace(/,/g, "")); return isNaN(n) || !/^-?[\d.,]+$/.test(String(v).trim()) ? null : n; };
+    return expression.split(/\s+and\s+/i).every(clause => {
+        const m = clause.match(/^\s*(!)?\s*([A-Za-z_][\w.]*)\s*(?:(==|=|!=|>=|<=|>|<|not\s+in|in|contains)\s*(.*))?$/i);
+        if (!m || m[2].includes(".")) return true;
+        const value = doc[m[2]];
+        const empty = value === undefined || value === null || value === "" || value === 0;
+        let ok;
+        if (!m[3]) ok = !empty;
+        else {
+            const op = m[3].toLowerCase().replace(/\s+/g, " ");
+            const expected = (m[4] || "").trim().replace(/^["']|["']$/g, "");
+            const text = value == null ? "" : String(value).trim();
+            const left = number(value), right = number(expected), numeric = left !== null && right !== null;
+            const a = numeric ? left : text.toLowerCase(), b = numeric ? right : expected.toLowerCase();
+            if (op === "=" || op === "==") ok = a === b;
+            else if (op === "!=") ok = a !== b;
+            else if (op === ">") ok = a > b; else if (op === "<") ok = a < b;
+            else if (op === ">=") ok = a >= b; else if (op === "<=") ok = a <= b;
+            else if (op === "in" || op === "not in") {
+                const options = expected.split(",").map(o => o.trim().replace(/^["']|["']$/g, "").toLowerCase());
+                ok = options.includes(text.toLowerCase()) === (op === "in");
+            } else ok = text.toLowerCase().includes(expected.toLowerCase());
+        }
+        return m[1] ? !ok : ok;
+    });
 };

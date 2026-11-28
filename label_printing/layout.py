@@ -24,7 +24,7 @@ from frappe.utils import cint, flt
 
 PLACEHOLDER = re.compile(r'\{\s*([A-Za-z_][\w.]*)\s*((?:\|[^{}|]*)*)\}')
 SERIAL_FIELDS = ('serial_no', 'serial_and_batch_bundle')
-SPECIAL_FIELDS = ('label_no', 'label_count', 'today', 'now', 'user', 'label_id')
+SPECIAL_FIELDS = ('label_no', 'label_count', 'today', 'now', 'user', 'label_id', 'sscc')
 CODE_TYPES = ('Barcode', 'QR Code', 'DataMatrix', 'PDF417', 'Aztec')
 NUMERIC_BARCODES = ('EAN-8', 'EAN-13', 'UPC-A', 'UPC-E', 'ITF')
 MAX_LINK_HOPS = 3
@@ -53,6 +53,8 @@ def object_fields(obj):
     if obj.get('object_type') in ('Line', 'Rectangle', 'Image'):
         return []
     seen = []
+    if obj.get('object_type') == 'Table':
+        return seen  # columns read the table's rows, checked when printing
     for path in content_paths(object_content(obj)):
         root = path.split('.')[0]
         if root not in SPECIAL_FIELDS and root not in seen:
@@ -76,7 +78,10 @@ def clean_text(value):
 class LabelContext:
     """Resolves placeholders for one label."""
 
-    def __init__(self, parent=None, row=None, serial_no=None, label_no=1, label_count=1):
+    def __init__(self, parent=None, row=None, serial_no=None, label_no=1, label_count=1, allocate=False):
+        # allocate: this is a real print, so numbers that must be unique
+        # (SSCC) may be drawn; previews only ever read existing ones.
+        self.allocate = allocate
         self.parent = parent
         self.row = row
         self.serial_no = serial_no
@@ -99,6 +104,10 @@ class LabelContext:
             return frappe.utils.now_datetime()
         if name == 'user':
             return frappe.utils.get_fullname(frappe.session.user)
+        if name == 'sscc':
+            from .gs1 import sscc_for
+
+            return sscc_for(self)
 
     def raw(self, path):
         """(value, docfield or None). The row wins over the document when
@@ -214,6 +223,151 @@ class LabelContext:
         return PLACEHOLDER.sub(sub, content or ''), stats['total'], stats['empty']
 
 
+CLAUSE = re.compile(r'^\s*(!)?\s*([A-Za-z_][\w.]*)\s*(?:(==|=|!=|>=|<=|>|<|not\s+in|in|contains)\s*(.*))?$', re.I)
+
+
+def _number(value):
+    try:
+        return float(str(value).replace(',', ''))
+    except (TypeError, ValueError):
+        return None
+
+
+def evaluate_condition(expression, ctx):
+    """Tiny, safe condition language (no eval) for 'print this only when':
+
+        is_return                      field has a value
+        !batch_no                      field is empty
+        company = Acme Ltd             also != > < >= <=
+        shipping_rule in Air, Express  also: not in
+        customer.territory = Export    linked fields work
+        item_name contains FRAGILE
+        a = 1 and b != 2               clauses joined with 'and'
+
+    Unknown or malformed text counts as true: a typo must never silently
+    remove something from a label."""
+    expression = (expression or '').strip()
+    if not expression or ctx.sample:
+        return True
+    for clause in re.split(r'\s+and\s+', expression, flags=re.I):
+        match = CLAUSE.match(clause)
+        if not match:
+            continue
+        negate, path, op, expected = match.groups()
+        value, _df = ctx.raw(path)
+        empty = value is None or value == '' or value == 0
+        if not op:
+            ok = not empty
+        else:
+            op = ' '.join(op.lower().split())
+            expected = (expected or '').strip().strip('"\'')
+            text = '' if value is None else str(value).strip()
+            left, right = _number(value), _number(expected)
+            numeric = left is not None and right is not None
+            if op in ('=', '=='):
+                ok = left == right if numeric else text.lower() == expected.lower()
+            elif op == '!=':
+                ok = left != right if numeric else text.lower() != expected.lower()
+            elif op in ('>', '<', '>=', '<='):
+                if not numeric:
+                    left, right = text, expected
+                ok = {'>': left > right, '<': left < right, '>=': left >= right, '<=': left <= right}[op]
+            elif op in ('in', 'not in'):
+                options = [o.strip().strip('"\'').lower() for o in expected.split(',')]
+                ok = (text.lower() in options) == (op == 'in')
+            else:  # contains
+                ok = expected.lower() in text.lower()
+        if negate:
+            ok = not ok
+        if not ok:
+            return False
+    return True
+
+
+def _clip(text, width_mm, font_mm):
+    chars = max(1, int(width_mm / (font_mm * AVG_CHAR_WIDTH))) if width_mm else len(text)
+    return text if len(text) <= chars else text[:max(1, chars - 1)].rstrip() + '.'
+
+
+def parse_columns(spec):
+    """Table columns, one per line: Heading | Content | Width mm | Align."""
+    columns = []
+    for line in (spec or '').split('\n'):
+        # split on | between columns, but not the | of a filter inside {field|format}
+        parts = [p.strip() for p in re.split(r'\|(?![^{}]*\})', line)]
+        if len(parts) < 2 or not (parts[0] or parts[1]):
+            continue
+        align = (parts[3] if len(parts) > 3 else '').capitalize()
+        columns.append({'heading': parts[0], 'content': parts[1], 'width': flt(parts[2]) if len(parts) > 2 else 0,
+                        'align': align if align in ('Left', 'Center', 'Right') else 'Left'})
+    return columns
+
+
+def _table_elements(obj, el, template, ctx):
+    """A Table object expands into plain text / box elements -- a heading
+    row plus one row per child row -- so every output draws it without
+    knowing what a table is."""
+    columns = parse_columns(object_content(obj))
+    if not columns:
+        return []
+    font = cint(obj.get('font_size')) or 22
+    font_mm = font / 8.0
+    row_h = round(font_mm * 1.4, 2)
+    width = el['w'] or 60
+    fixed = sum(c['width'] for c in columns)
+    flexible = [c for c in columns if not c['width']]
+    for c in flexible:
+        c['width'] = max(4, (width - fixed) / len(flexible))
+    scale = width / max(1e-6, sum(c['width'] for c in columns))
+    max_rows = cint(obj.get('max_lines')) or max(1, int((el['h'] or row_h * 6) / row_h) - 1)
+
+    if ctx.sample:
+        rows = [None, None]
+    else:
+        table_field = obj.get('table_field') or template.get('source_child_table')
+        if not table_field and ctx.parent.get('doctype'):
+            table_field = next((f.fieldname for f in frappe.get_meta(ctx.parent.get('doctype')).fields if f.fieldtype == 'Table'), None)
+        rows = list(ctx.parent.get(table_field) or []) if table_field else []
+    more = 0
+    if len(rows) > max_rows:
+        more = len(rows) - (max_rows - 1)
+        rows = rows[:max_rows - 1]
+
+    out, part = [], 0
+
+    def cell(text, x, y, w, align, inverse=False):
+        nonlocal part
+        part += 1
+        out.append({
+            'i': el['i'], 'part': part, 'type': 'Text', 'x': round(x, 2), 'y': round(y, 2), 'w': round(w, 2), 'h': row_h,
+            'rotation': '0', 'z': el['z'], 'text': _clip(text, w - 1, font_mm), 'font': font, 'font_mm': round(font_mm, 2),
+            'align': align, 'wrap': False, 'max_lines': 1, 'inverse': inverse,
+        })
+
+    x = el['x']
+    for c in columns:
+        w = c['width'] * scale
+        cell(c['heading'], x, el['y'], w, c['align'], inverse=True)
+        x += w
+    y = el['y'] + row_h
+    for row in rows:
+        row_ctx = ctx if row is None else LabelContext(ctx.parent, row, ctx.serial_no, ctx.label_no, ctx.label_count)
+        x = el['x']
+        for c in columns:
+            w = c['width'] * scale
+            text, _total, _empty = row_ctx.render(c['content'])
+            cell(' '.join(text.split()), x + 0.5, y + 0.3, w - 0.5, c['align'])
+            x += w
+        y += row_h
+    if more:
+        cell(f'+ {more} more', el['x'] + 0.5, y + 0.3, width - 0.5, 'Left')
+        y += row_h
+    part += 1
+    out.append({'i': el['i'], 'part': part, 'type': 'Rectangle', 'x': el['x'], 'y': el['y'], 'w': width, 'h': round(y - el['y'], 2),
+                'rotation': '0', 'z': el['z'], 'thickness': 1})
+    return out
+
+
 def _wrap_estimate(text, chars_per_line):
     """Rough line count if `text` is wrapped at `chars_per_line`."""
     lines = 0
@@ -265,13 +419,21 @@ def _text_element(obj, el, text):
     })
 
 
+def sample_gs1():
+    return '(01)09521234543213(10)LOT123'
+
+
 def sample_value(obj):
     if obj.get('object_type') == 'Barcode' and (obj.get('barcode_type') or '') in NUMERIC_BARCODES:
         return {'EAN-8': '1234567', 'EAN-13': '123456789012', 'UPC-A': '12345678901', 'UPC-E': '123456', 'ITF': '1234567890'}[obj.get('barcode_type')]
     return 'SAMPLE-0001'
 
 
-def resolve_template(template, ctx):
+class LabelError(frappe.ValidationError):
+    pass
+
+
+def resolve_template(template, ctx, strict=False):
     """Flat, ordered list of elements (dicts, mm units) ready to draw.
 
     Common keys: i (index of the source object), type, x, y, w, h,
@@ -289,6 +451,11 @@ def resolve_template(template, ctx):
             'w': flt(obj.get('width_mm')), 'h': flt(obj.get('height_mm')),
             'rotation': str(obj.get('rotation') or '0'), 'z': cint(obj.get('z_index')) or 1,
         }
+        if not evaluate_condition(obj.get('print_condition'), ctx):
+            continue
+        if object_type == 'Table':
+            elements.extend(_table_elements(obj, el, template, ctx))
+            continue
         if object_type in ('Line', 'Rectangle'):
             el['thickness'] = cint(obj.get('font_size')) or 2
         elif object_type == 'Image':
@@ -312,6 +479,17 @@ def resolve_template(template, ctx):
                 value = ' '.join(text.split())
                 if not value:
                     continue  # an empty barcode is not printable
+                if (object_type == 'Barcode' and obj.get('barcode_type') == 'GS1-128') or (object_type == 'DataMatrix' and cint(obj.get('gs1'))):
+                    from .gs1 import parse_gs1
+
+                    parts, error = parse_gs1(sample_gs1() if ctx.sample else text)
+                    if error:
+                        if strict:
+                            raise LabelError(f'{object_type} "{text}": {error}')
+                        el['error'] = error
+                    else:
+                        value = ''.join(f'({ai}){data}' for ai, data in parts)
+                        el.update({'gs1': True, 'gs1_parts': parts})
                 el.update({
                     'value': value, 'barcode_type': obj.get('barcode_type') or 'Code 128',
                     'scale': cint(obj.get('data_matrix_scale')),
@@ -320,7 +498,7 @@ def resolve_template(template, ctx):
             else:
                 _text_element(obj, el, text)
         elements.append(el)
-    elements.sort(key=lambda e: (e['z'], e['i']))
+    elements.sort(key=lambda e: (e['z'], e['i'], e.get('part', 0)))
     return elements
 
 

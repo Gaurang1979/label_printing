@@ -46,7 +46,7 @@ class LabelTemplate(Document):
                 frappe.throw(f"Object {row.idx} exceeds label width.")
             if row.y_mm + (row.height_mm or 0) > self.label_height_mm:
                 frappe.throw(f"Object {row.idx} exceeds label height.")
-            if row.object_type not in ("Line", "Rectangle", "Image") and not object_content(row):
+            if row.object_type not in ("Line", "Rectangle", "Image", "Table") and not object_content(row):
                 frappe.throw(f"Object {row.idx}: enter some content (text and/or a field).")
             for fieldname in object_fields(row):
                 if fieldname not in parent_fields and fieldname not in child_fields:

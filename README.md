@@ -75,6 +75,42 @@ On the **Print Label** page rows without serial numbers show an editable number 
 
 **Label Template list → New from Starter** (also on the home page) creates a Draft template from: shipping label, serial number label, item label, batch label with expiry, or pallet label. Fields that do not exist on your site are left out and listed. **Use a Stock Size** on the template sets common label sizes.
 
+## GS1 barcodes and SSCC
+
+- **GS1-128**: a Barcode object with type GS1-128. **GS1 DataMatrix**: a DataMatrix object with *GS1 DataMatrix* ticked.
+- Write the content with the application identifiers in brackets: `(01){barcode}(10){batch_no}(17){expiry_date}`.
+- Before printing, the value is checked: a GTIN of 8/12/13 digits is padded to 14 and its check digit verified, dates are converted to YYMMDD, fixed-length identifiers are length-checked. An invalid value is shown in red in the designer and **stops that label** instead of printing a bad barcode.
+- **SSCC**: set your GS1 Company Prefix in **Label Printing Settings**, then use `(00){sscc}`. Each label gets the next SSCC once; reprinting the same label reuses it (see **Label SSCC**). Previews never consume a number.
+- PDF output: GS1-128 works (put variable-length identifiers last); GS1 DataMatrix is thermal-only. TSPL GS1 output is basic and should be verified with a scanner.
+
+## Conditions
+
+- **Print only when** on any object, and **Use This Template Only When** on a template (so two templates can serve different cases of one DocType).
+- Syntax: `is_return` (has a value), `!batch_no` (empty), `company = Acme Ltd`, `!=`, `>`, `<`, `>=`, `<=`, `shipping_rule in Air, Express`, `not in`, `item_name contains FRAGILE`, linked fields (`customer.territory = Export`), several joined with `and`.
+- A condition that cannot be understood counts as true, so a typo never silently removes something.
+
+## Item tables
+
+The **Item Table** object lists the rows of a child table (e.g. a packing list on a shipping label). Columns are one per line: `Heading | Content | Width mm | Align`, for example:
+
+```
+Item | {item_code} | 30
+Description | {item_name} |
+Qty | {qty|number:0} | 14 | Right
+```
+
+Rows that do not fit the box are replaced by a "+ N more" line.
+
+## Approval and versions
+
+- Statuses: **Draft → Pending Approval → Active** (and Archived). Only a **Label Printing Administrator** or System Manager can make a template Active, or change the layout of one that is already Active.
+- Every saved layout change is kept (**Version History** on the template) and any version can be restored.
+- A Print Job renders with the template version it was created with, so resuming or reprinting never silently uses a newer layout.
+
+## Printer rules
+
+**Label Printer Rule** chooses the printer for a new print by user, warehouse, document type and/or template (lowest priority number first; blank means any). With no matching rule the template's own printer is used. Reprints go back to the original printer.
+
 ## Printers and languages
 
 | Printer | Printer Language | Connection |

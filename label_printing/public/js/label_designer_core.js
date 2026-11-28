@@ -16,6 +16,7 @@ label_printing.OBJECT_PALETTE = [
     { type: 'Image', label: 'Image / Logo' },
     { type: 'Line', label: 'Line' },
     { type: 'Rectangle', label: 'Box' },
+    { type: 'Table', label: 'Item Table' },
     { type: 'Text', label: 'Counter', preset: { content: 'Carton {label_no} of {label_count}', width_mm: 45 } },
     { type: 'Text', label: 'Date', preset: { content: '{today}', width_mm: 25 } },
 ];
@@ -81,7 +82,8 @@ label_printing.ensure_designer_styles = function () {
 .lp-box.selected{outline:1.5px solid var(--primary-color)}
 .lp-box.locked{cursor:not-allowed}
 .lp-box.lp-ghost{opacity:.35}
-.lp-box .lp-el{position:static !important;left:auto !important;top:auto !important;pointer-events:none}
+.lp-box .lp-el{pointer-events:none}
+.lp-box .lp-el:not(.lp-part){position:static !important;left:auto !important;top:auto !important}
 .lp-handle{position:absolute;width:8px;height:8px;background:#fff;border:1.5px solid var(--primary-color);border-radius:2px;z-index:700;display:none}
 .lp-box.selected.single .lp-handle{display:block}
 .lp-handle.nw{left:-5px;top:-5px;cursor:nwse-resize}.lp-handle.ne{right:-5px;top:-5px;cursor:nesw-resize}
@@ -157,6 +159,8 @@ label_printing.mount_designer = function ($container, opts) {
     let doc = null, fields = [], sel = [], zoom = 1, grid = true, snap = true, first_render = true;
     let drag = null, history = [], future = [], clipboard = [];
     let resolved = {};         // object index -> element resolved by the server (real values)
+    let parts = {};            // object index -> every element of a multi-part object (Table)
+    let table_fields = null;   // child tables of the source DocType, for Table objects
     let hidden = {};           // object index -> true when the server dropped it (hide if empty / empty code)
     let sample = null;         // {name, title} document used for the preview
     let preview_seq = 0, preview_timer = null;
@@ -173,6 +177,7 @@ label_printing.mount_designer = function ($container, opts) {
     const mark_dirty = () => { if (opts.on_dirty) opts.on_dirty(); };
     const is_code = o => ['Barcode', 'QR Code', 'DataMatrix', 'PDF417', 'Aztec'].includes(o.object_type);
     const has_content = o => o.object_type === 'Text' || is_code(o);
+    const is_table = o => o.object_type === 'Table';
     const content_of = o => o.content || (o.fieldname ? '{' + o.fieldname + '}' : (o.fixed_text || ''));
     const single = () => sel.length === 1 ? doc.objects[sel[0]] : null;
     const box_w = o => flt(o.width_mm) || (o.object_type === 'Line' ? 20 : 10);
@@ -188,7 +193,7 @@ label_printing.mount_designer = function ($container, opts) {
     function load_template() {
         doc = opts.get_doc();
         doc.objects = doc.objects || [];
-        sel = []; history = []; future = []; first_render = true; resolved = {}; hidden = {};
+        sel = []; history = []; future = []; first_render = true; resolved = {}; hidden = {}; parts = {}; table_fields = null;
         try {
             const saved = JSON.parse(localStorage.getItem('lp_sample:' + (doc.source_doctype || '')) || 'null');
             sample = saved && saved.name ? saved : null;
@@ -199,7 +204,7 @@ label_printing.mount_designer = function ($container, opts) {
 
     // ---- server-resolved preview -----------------------------------------------
     function template_payload() {
-        const keys = ['object_type', 'content', 'fieldname', 'fixed_text', 'barcode_type', 'font_size', 'alignment', 'wrap', 'max_lines', 'shrink_to_fit', 'inverse', 'hide_if_empty', 'show_text', 'x_mm', 'y_mm', 'width_mm', 'height_mm', 'rotation', 'data_matrix_scale', 'image_url', 'z_index'];
+        const keys = ['object_type', 'content', 'fieldname', 'fixed_text', 'barcode_type', 'font_size', 'alignment', 'wrap', 'max_lines', 'shrink_to_fit', 'inverse', 'hide_if_empty', 'show_text', 'print_condition', 'gs1', 'table_field', 'x_mm', 'y_mm', 'width_mm', 'height_mm', 'rotation', 'data_matrix_scale', 'image_url', 'z_index'];
         return {
             label_width_mm: doc.label_width_mm, label_height_mm: doc.label_height_mm, media_type: doc.media_type, vertical_gap_mm: doc.vertical_gap_mm,
             source_doctype: doc.source_doctype, source_child_table: doc.source_child_table, printer: doc.printer,
@@ -210,12 +215,13 @@ label_printing.mount_designer = function ($container, opts) {
     function request_preview(delay) {
         clearTimeout(preview_timer);
         preview_timer = setTimeout(() => {
-            if (!doc || !(doc.objects || []).length) { resolved = {}; hidden = {}; return; }
+            if (!doc || !(doc.objects || []).length) { resolved = {}; hidden = {}; parts = {}; return; }
             const seq = ++preview_seq;
             label_printing.fetch_layout(template_payload(), sample_source()).then(layout => {
                 if (seq !== preview_seq || !layout) return;
-                resolved = {}; hidden = {};
-                (layout.elements || []).forEach(el => { resolved[el.i] = el; });
+                resolved = {}; hidden = {}; parts = {};
+                (layout.elements || []).forEach(el => { if (el.part) (parts[el.i] = parts[el.i] || []).push(el); else resolved[el.i] = el; });
+                Object.keys(parts).forEach(i => { resolved[i] = parts[i][0]; });
                 (doc.objects || []).forEach((o, i) => { if (!resolved[i] && o.object_type !== 'Image') hidden[i] = true; });
                 set_status(sample ? __('Showing {0}', [sample.name]) : __('Sample values - pick a document to preview real data'));
                 if (!drag) render(true);
@@ -236,7 +242,7 @@ label_printing.mount_designer = function ($container, opts) {
             max_lines: (r && r.max_lines) || cint(o.max_lines) || 1,
         };
         if (o.object_type === 'Text') el.text = r ? r.text : content_of(o);
-        else if (is_code(o)) el.value = r ? r.value : 'SAMPLE-0001';
+        else if (is_code(o)) { el.value = r ? r.value : 'SAMPLE-0001'; if (r) { el.gs1 = r.gs1; el.error = r.error; } }
         return el;
     }
 
@@ -267,7 +273,14 @@ label_printing.mount_designer = function ($container, opts) {
             const $box = $('<div class="lp-box"></div>').attr('data-i', i)
                 .toggleClass('selected', sel.includes(i)).toggleClass('single', sel.length === 1).toggleClass('locked', !!cint(o.locked)).toggleClass('lp-ghost', !!hidden[i])
                 .css({ left: flt(o.x_mm) * s, top: flt(o.y_mm) * s, minWidth: box_w(o) * s, minHeight: box_h(o) * s, zIndex: (cint(o.z_index) || 1) + (sel.includes(i) ? 300 : 0) });
-            $box.append(label_printing.element_node(element_for(o, i), s));
+            if (o.object_type === 'Table') {
+                // A table is many elements (cells + frame) positioned inside its box.
+                $box.css({ width: box_w(o) * s, height: box_h(o) * s });
+                if (parts[i]) parts[i].forEach(p => $box.append(label_printing.element_node(Object.assign({}, p, { x: p.x - flt(o.x_mm), y: p.y - flt(o.y_mm) }), s)));
+                else $box.css({ border: '1px dashed #888', fontSize: '11px', color: '#666' }).text(__('Item table'));
+            } else {
+                $box.append(label_printing.element_node(element_for(o, i), s));
+            }
             ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'].forEach(c => $box.append(`<span class="lp-handle ${c}" data-c="${c}"></span>`));
             if (hidden[i]) $box.attr('title', __('Not printed for this document (empty value)'));
             canvas.append($box);
@@ -284,7 +297,7 @@ label_printing.mount_designer = function ($container, opts) {
             return;
         }
         doc.objects.map((o, i) => ({ o, i })).sort((a, b2) => (flt(b2.o.z_index) || 0) - (flt(a.o.z_index) || 0)).forEach(({ o, i }) => {
-            const text = has_content(o) ? content_of(o) : (o.object_type === 'Image' ? (o.image_url || '').split('/').pop() : '');
+            const text = has_content(o) ? content_of(o) : (is_table(o) ? (o.content || '').split('\n').map(l => l.split('|')[0].trim()).join(', ') : (o.object_type === 'Image' ? (o.image_url || '').split('/').pop() : ''));
             $(`<div class="lp-layer-row"><span class="lp-layer-type">${esc(__(o.object_type === 'Rectangle' ? 'Box' : o.object_type))}</span><span class="lp-layer-text">${esc(text)}</span></div>`)
                 .toggleClass('selected', sel.includes(i))
                 .on('click', e => { select(i, e.shiftKey || e.ctrlKey || e.metaKey); render(); }).appendTo(b);
@@ -302,11 +315,11 @@ label_printing.mount_designer = function ($container, opts) {
         const count = doc.objects.length;
         const square = ['QR Code', 'DataMatrix', 'Aztec'].includes(type);
         const values = Object.assign({
-            object_type: type, content: type === 'Text' ? __('Text') : ((type === 'Line' || type === 'Rectangle' || type === 'Image') ? '' : '{name}'),
-            fieldname: '', fixed_text: '', barcode_type: 'Code 128', font: '0', font_size: type === 'Line' || type === 'Rectangle' ? 2 : 28, alignment: 'Left',
+            object_type: type, content: type === 'Text' ? __('Text') : (type === 'Table' ? 'Item | {item_code} | 30\nDescription | {item_name} |\nQty | {qty|number:0} | 14 | Right' : ((type === 'Line' || type === 'Rectangle' || type === 'Image') ? '' : '{name}')),
+            fieldname: '', fixed_text: '', barcode_type: 'Code 128', font: '0', font_size: type === 'Line' || type === 'Rectangle' ? 2 : (type === 'Table' ? 22 : 28), alignment: 'Left',
             x_mm: 3 + (count % 5) * 3, y_mm: 3 + (count % 8) * 5,
-            width_mm: type === 'Text' ? 40 : (square ? 15 : (type === 'Rectangle' ? 30 : (type === 'Line' ? 40 : 35))),
-            height_mm: type === 'Text' ? 5 : (square ? 15 : (type === 'Line' ? 0 : (type === 'Rectangle' ? 15 : 12))),
+            width_mm: type === 'Table' ? Math.max(30, label_w() - 6) : (type === 'Text' ? 40 : (square ? 15 : (type === 'Rectangle' ? 30 : (type === 'Line' ? 40 : 35)))),
+            height_mm: type === 'Table' ? 30 : (type === 'Text' ? 5 : (square ? 15 : (type === 'Line' ? 0 : (type === 'Rectangle' ? 15 : 12)))),
             rotation: '0', data_matrix_scale: type === 'DataMatrix' ? 5 : 4, show_text: 1, wrap: 0, max_lines: 0, shrink_to_fit: 0, inverse: 0, hide_if_empty: 0,
             z_index: count + 1, locked: 0,
         }, preset || {});
@@ -545,6 +558,14 @@ label_printing.mount_designer = function ($container, opts) {
     });
 
     // ---- field picker ------------------------------------------------------------------
+    function load_table_fields() {
+        if (!table_fields) {
+            table_fields = doc.source_doctype
+                ? frappe.call({ method: 'label_printing.api.get_child_doctypes', args: { parent_doctype: doc.source_doctype } }).then(r => r.message || [], () => [])
+                : Promise.resolve([]);
+        }
+        return table_fields;
+    }
     function fields_of(doctype) {
         if (!link_fields[doctype]) {
             link_fields[doctype] = frappe.call({ method: 'label_printing.api.get_doctype_fields', args: { doctype } }).then(r => r.message || [], () => []);
@@ -569,6 +590,12 @@ label_printing.mount_designer = function ($container, opts) {
                 groups = [{ name: trail[trail.length - 1].doctype, items: list }];
             } else {
                 groups = [];
+                const current = single();
+                if (current && is_table(current)) {
+                    const tables = await load_table_fields();
+                    const t = tables.find(x => x.fieldname === current.table_field) || tables.find(x => x.fieldname === doc.source_child_table) || tables[0];
+                    if (t) groups.push({ name: t.child_doctype, items: await fields_of(t.child_doctype) });
+                }
                 fields.forEach(f => { let g = groups.find(x => x.name === (f.group || '')); if (!g) groups.push(g = { name: f.group || '', items: [] }); g.items.push(f); });
                 groups.push({ name: __('Label'), items: label_printing.SPECIAL_FIELDS.map(f => ({ value: f.value, label: __(f.label) })) });
             }
@@ -595,7 +622,7 @@ label_printing.mount_designer = function ($container, opts) {
 
     // ---- properties -----------------------------------------------------------------------
     const NUMERIC = ['x_mm', 'y_mm', 'width_mm', 'height_mm', 'font_size', 'z_index', 'max_lines', 'data_matrix_scale'];
-    const CONTENT_PROPS = ['content', 'object_type', 'barcode_type', 'font_mm', 'wrap', 'max_lines', 'shrink_to_fit', 'hide_if_empty', 'width_mm', 'height_mm', 'data_matrix_scale', 'show_text'];
+    const CONTENT_PROPS = ['content', 'object_type', 'barcode_type', 'font_mm', 'wrap', 'max_lines', 'shrink_to_fit', 'hide_if_empty', 'width_mm', 'height_mm', 'data_matrix_scale', 'show_text', 'print_condition', 'gs1', 'table_field', 'x_mm', 'y_mm'];
     const options_html = (list, current) => list.map(x => `<option value="${esc(x)}" ${String(x) === String(current) ? 'selected' : ''}>${esc(__(x))}</option>`).join('');
     const check = (p, label, o) => `<label class="lp-check"><input type="checkbox" data-p="${p}" ${cint(o[p]) ? 'checked' : ''}> ${label}</label>`;
     const num = (p, label, value, step) => `<div class="lp-field"><label>${label}</label><input type="number" step="${step || 0.1}" data-p="${p}" data-live="1" value="${value}"></div>`;
@@ -619,7 +646,7 @@ label_printing.mount_designer = function ($container, opts) {
             return;
         }
         const o = single();
-        b.append(`<div class="lp-field"><label>${__('Type')}</label><select data-p="object_type">${options_html(['Text', 'Barcode', 'QR Code', 'DataMatrix', 'PDF417', 'Aztec', 'Image', 'Line', 'Rectangle'], o.object_type)}</select></div>`);
+        b.append(`<div class="lp-field"><label>${__('Type')}</label><select data-p="object_type">${options_html(['Text', 'Barcode', 'QR Code', 'DataMatrix', 'PDF417', 'Aztec', 'Image', 'Line', 'Rectangle', 'Table'], o.object_type)}</select></div>`);
 
         if (has_content(o)) {
             b.append(`<div class="lp-field"><label>${o.object_type === 'Text' ? __('Content') : __('Value to encode')}</label>
@@ -627,6 +654,21 @@ label_printing.mount_designer = function ($container, opts) {
                 <div style="display:flex;gap:5px;margin-top:4px"><button type="button" class="btn btn-xs btn-default lp-insert">${__('Insert Field')}</button>
                 <select class="lp-format" style="flex:1" title="${__('Format the field at the cursor')}">${label_printing.FORMATS.map(f => `<option value="${esc(f.value)}">${esc(__(f.label))}</option>`).join('')}</select></div>
                 <div class="lp-muted" style="margin-top:4px">${__('Type text and insert fields, e.g. Qty: {qty} {uom}')}</div></div>`);
+        }
+        const r_el = resolved[sel[0]];
+        if (r_el && r_el.error) b.append(`<div class="lp-muted" style="color:var(--red-600,#c0392b);margin-bottom:8px">${esc(r_el.error)} ${__('This label will not print until it is fixed.')}</div>`);
+        if (is_table(o)) {
+            b.append(`<div class="lp-field"><label>${__('Columns - one per line: Heading | Content | Width mm | Align')}</label>
+                <textarea data-p="content" data-live="1" spellcheck="false" style="min-height:96px;font-family:var(--font-family-monospace,monospace)">${esc(o.content || '')}</textarea>
+                <div style="display:flex;gap:5px;margin-top:4px"><button type="button" class="btn btn-xs btn-default lp-insert">${__('Insert Field')}</button></div>
+                <div class="lp-muted" style="margin-top:4px">${__('Leave a width blank to share the remaining space. Align: Left, Center or Right.')}</div></div>`);
+            b.append(`<div class="lp-field"><label>${__('Rows from')}</label><select data-p="table_field" class="lp-table-field"><option value="">${__('Default table')}</option></select></div>`);
+            b.append(`<div class="lp-g2">${num('font_mm', __('Text height (mm)'), mm((cint(o.font_size) || 22) / 8), 0.25)}${num('max_lines', __('Max rows (0 = fit box)'), cint(o.max_lines), 1)}</div>`);
+            load_table_fields().then(list => {
+                const $s = b.find('.lp-table-field');
+                list.forEach(t => $s.append($('<option>').val(t.fieldname).text(t.display || t.fieldname)));
+                $s.val(o.table_field || '');
+            });
         }
         if (o.object_type === 'Text') {
             b.append(`<div class="lp-g2">${num('font_mm', __('Text height (mm)'), mm((cint(o.font_size) || 28) / 8), 0.25)}
@@ -639,6 +681,10 @@ label_printing.mount_designer = function ($container, opts) {
         if (o.object_type === 'Barcode') {
             b.append(`<div class="lp-field"><label>${__('Barcode type')}</label><select data-p="barcode_type">${options_html(label_printing.BARCODE_TYPES, o.barcode_type || 'Code 128')}</select></div>`);
             b.append(check('show_text', __('Show the value under the bars'), Object.assign({}, o, { show_text: o.show_text == null ? 1 : o.show_text })));
+        }
+        if (o.object_type === 'DataMatrix') b.append(check('gs1', __('GS1 DataMatrix'), o));
+        if ((o.object_type === 'Barcode' && o.barcode_type === 'GS1-128') || (o.object_type === 'DataMatrix' && cint(o.gs1))) {
+            b.append(`<div class="lp-muted" style="margin-bottom:8px">${__('Write the identifiers in brackets, e.g. (01){barcode}(10){batch_no}(17){expiry_date}. For a pallet: (00){sscc}. Check digits and dates are verified before printing.')}</div>`);
         }
         if (['QR Code', 'DataMatrix', 'Aztec'].includes(o.object_type)) {
             b.append(num('data_matrix_scale', __('Module size (dots, 1-10) - sets the printed size'), cint(o.data_matrix_scale) || 4, 1));
@@ -653,6 +699,7 @@ label_printing.mount_designer = function ($container, opts) {
             b.append(num('font_size', __('Line thickness (dots, 8 = 1 mm)'), cint(o.font_size) || 2, 1));
         }
 
+        b.append(`<div class="lp-field" style="margin-top:8px"><label>${__('Print only when (optional)')}</label><input type="text" data-p="print_condition" value="${esc(o.print_condition || '')}" placeholder="${__('e.g. is_return  or  customer.territory = Export')}"></div>`);
         b.append(`<div class="lp-sec">${__('Position and size (mm)')}</div>`);
         b.append(`<div class="lp-g4">${num('x_mm', 'X', mm(o.x_mm))}${num('y_mm', 'Y', mm(o.y_mm))}${num('width_mm', __('W'), mm(o.width_mm))}${num('height_mm', __('H'), mm(o.height_mm))}</div>`);
         b.append(`<div class="lp-field"><label>${__('Rotation')}</label><select data-p="rotation">${options_html(['0', '90', '180', '270'], String(o.rotation || '0'))}</select></div>`);
@@ -679,6 +726,7 @@ label_printing.mount_designer = function ($container, opts) {
             typing_snapshot = false;
             apply_prop(o, p, $(this).is(':checkbox') ? ($(this).is(':checked') ? 1 : 0) : $(this).val());
             if (p === 'object_type' && has_content(o) && !content_of(o)) set_content(o, o.object_type === 'Text' ? __('Text') : '{name}');
+            if (p === 'object_type' && is_table(o) && !(o.content || '').includes('|')) { o.content = 'Item | {item_code} | 30\nQty | {qty|number:0} | 14 | Right'; o.fieldname = ''; o.fixed_text = ''; if (flt(o.height_mm) < 15) o.height_mm = 30; }
             render();
             if (CONTENT_PROPS.includes(p) || p === 'alignment' || p === 'inverse') request_preview(0);
         });

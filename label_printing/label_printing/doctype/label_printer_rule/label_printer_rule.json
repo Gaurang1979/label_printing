@@ -1,0 +1,103 @@
+{
+ "doctype": "DocType",
+ "name": "Label Printer Rule",
+ "module": "Label Printing",
+ "custom": 1,
+ "autoname": "format:LPR-{#####}",
+ "title_field": "printer",
+ "field_order": [
+  "enabled",
+  "priority",
+  "printer",
+  "column_1",
+  "user",
+  "warehouse",
+  "source_doctype",
+  "template"
+ ],
+ "fields": [
+  {
+   "fieldname": "enabled",
+   "label": "Enabled",
+   "fieldtype": "Check",
+   "default": "1",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "priority",
+   "label": "Priority",
+   "fieldtype": "Int",
+   "default": "10",
+   "in_list_view": 1,
+   "description": "Lower numbers are checked first. The first rule whose conditions all match decides the printer."
+  },
+  {
+   "fieldname": "printer",
+   "label": "Print On",
+   "fieldtype": "Link",
+   "options": "Manage Printer",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "column_1",
+   "label": "When (leave blank for any)",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "user",
+   "label": "User",
+   "fieldtype": "Link",
+   "options": "User",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "warehouse",
+   "label": "Warehouse",
+   "fieldtype": "Link",
+   "options": "Warehouse",
+   "in_list_view": 1,
+   "description": "Matches the document's warehouse or any of its rows' warehouses."
+  },
+  {
+   "fieldname": "source_doctype",
+   "label": "Document Type",
+   "fieldtype": "Link",
+   "options": "DocType",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "template",
+   "label": "Label Template",
+   "fieldtype": "Link",
+   "options": "Label Template"
+  }
+ ],
+ "permissions": [
+  {
+   "role": "Label Printing User",
+   "read": 1
+  },
+  {
+   "role": "Label Printing Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1
+  },
+  {
+   "role": "Label Printing Administrator",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1
+  },
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1
+  }
+ ]
+}

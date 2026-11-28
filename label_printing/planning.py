@@ -133,9 +133,13 @@ def create_jobs_for_document(template_doc, parent, include_printed=False, printe
     asked for, so running this twice never prints duplicates."""
     from .print_api import create_job
 
+    from .governance import resolve_printer, template_applies
+
+    if not template_applies(template_doc, parent):
+        return [], 0  # the template's "Use This Template Only When" does not match this document
+    printer = printer or resolve_printer(template_doc, parent.doctype, parent.name)
     plan = get_plan(template_doc, parent)
     printed = set() if include_printed else already_printed(parent.doctype, parent.name, template_doc.name)
-    printer = printer or template_doc.printer
     jobs, labels = [], 0
     if plan['per_row']:
         for group in plan['groups']:

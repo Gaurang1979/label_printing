@@ -51,11 +51,14 @@ def print_for_document(doctype, name):
     )
     for row in templates:
         try:
-            if frappe.db.get_value('Manage Printer', row.printer, 'connection_type') != SERVER_CONNECTION:
-                continue  # browser-connected printer: printed by the submitting user's browser
+            from .governance import resolve_printer
+
             template = frappe.get_doc('Label Template', row.name)
+            printer = resolve_printer(template, doctype, name)
+            if frappe.db.get_value('Manage Printer', printer, 'connection_type') != SERVER_CONNECTION:
+                continue  # browser-connected printer: printed by the submitting user's browser
             parent = frappe.get_doc(doctype, name)
-            jobs, _labels = create_jobs_for_document(template, parent)
+            jobs, _labels = create_jobs_for_document(template, parent, printer=printer)
             frappe.db.commit()
             for job in jobs:
                 print_job_on_server(job)

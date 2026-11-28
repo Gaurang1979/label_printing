@@ -4,7 +4,7 @@ from frappe import _
 from frappe.utils import cint, flt
 from . import tspl
 from .layout import LabelContext, as_template, resolve_template
-from .zpl import label_start, label_end, text, barcode, datamatrix, qr, pdf417, aztec, line, rectangle, graphic
+from .zpl import label_start, label_end, text, barcode, datamatrix, qr, pdf417, aztec, line, rectangle, graphic, gs1_128, gs1_datamatrix
 
 SERVER_CONNECTION = 'Network - Direct from Server'
 
@@ -68,6 +68,10 @@ def render_zpl(template, elements, printer_doc):
         if kind == 'Text':
             zpl.append(text(x, y, el['text'], el['font'], '0', rotation, el['align'], dpi,
                             width_mm=el['w'], box_height_mm=el['h'], wrap=el['wrap'], max_lines=el['max_lines'], inverse=el['inverse']))
+        elif kind == 'DataMatrix' and el.get('gs1'):
+            zpl.append(gs1_datamatrix(x, y, el['gs1_parts'], rotation, el['scale'] or 5, dpi))
+        elif kind == 'Barcode' and el.get('gs1'):
+            zpl.append(gs1_128(x, y, el['value'], el['h'] or 12, rotation, el['show_text'], dpi))
         elif kind == 'DataMatrix':
             zpl.append(datamatrix(x, y, el['value'], el['w'] or 10, rotation, el['scale'] or 5, dpi))
         elif kind == 'QR Code':
@@ -97,10 +101,12 @@ def render_elements(template, elements, printer_doc):
     return render_zpl(template, elements, printer_doc)
 
 
-def render_label(template, parent, row=None, serial_no=None, printer=None, label_no=1, label_count=1):
+def render_label(template, parent, row=None, serial_no=None, printer=None, label_no=1, label_count=1, for_print=False):
+    """for_print: a real label -- unique numbers (SSCC) may be drawn and an
+    invalid GS1 value stops the label instead of printing a bad barcode."""
     printer_doc = frappe.get_doc('Manage Printer', printer or template.printer)
-    elements = resolve_template(template, LabelContext(parent, row, serial_no, label_no, label_count))
-    return render_elements(template, elements, printer_doc)
+    ctx = LabelContext(parent, row, serial_no, label_no, label_count, allocate=for_print)
+    return render_elements(template, resolve_template(template, ctx, strict=for_print), printer_doc)
 
 
 def _sample_source(template, source_doctype=None, source_name=None, child_row_idx=None, serial_no=None):
@@ -246,6 +252,11 @@ def create_print_job(source_doctype,source_name,template,printer,serials,child_t
     template_doc=frappe.get_doc('Label Template',template)
     if template_doc.status!='Active': frappe.throw(_('Only an Active template can be printed.'))
     _validate_serials_against_source(template_doc,source_doctype,source_name,child_row_idx,serials)
+    if not reprint:
+        # a reprint goes back to the printer that made the original label;
+        # a new print follows the Label Printer Rules
+        from .governance import resolve_printer
+        printer=resolve_printer(template_doc,source_doctype,source_name)
     return create_job(template_doc,source_doctype,source_name,printer,serials,child_row_idx,reprint,reprint_reason)
 
 
@@ -279,9 +290,10 @@ def _save_job_progress(job_doc):
 @frappe.whitelist()
 def get_label_zpl(job,serial_no,row_name=None):
     job_doc=frappe.get_doc('Label Print Job',job); row=_job_row(job_doc,serial_no,row_name)
-    template=frappe.get_doc('Label Template',job_doc.template); source=frappe.get_doc(job_doc.source_doctype,job_doc.source_name); child_row=None
+    from .governance import template_for_job
+    template=template_for_job(job_doc); source=frappe.get_doc(job_doc.source_doctype,job_doc.source_name); child_row=None
     if template.source_child_table and row.child_row_idx: child_row=next((r for r in (source.get(template.source_child_table) or []) if int(r.idx)==int(row.child_row_idx)),None)
-    return render_label(template,source,child_row,row.serial_no,job_doc.printer,label_no=job_doc.items.index(row)+1,label_count=len(job_doc.items))
+    return render_label(template,source,child_row,row.serial_no,job_doc.printer,label_no=job_doc.items.index(row)+1,label_count=len(job_doc.items),for_print=True)
 
 
 @frappe.whitelist()
@@ -336,6 +348,7 @@ def get_job_pdf(job):
     exact label size. Read-only: a browser print dialog gives no
     confirmation, so the frontend asks the user and then calls
     mark_printed per label, exactly as the thermal path does."""
+    from .governance import template_for_job
     from .pdf_render import render_jobs_pdf
 
     jobs = frappe.parse_json(job) if isinstance(job, str) and job.lstrip().startswith('[') else [job]
@@ -345,7 +358,7 @@ def get_job_pdf(job):
         job_doc.check_permission('read')
         rows = [r for r in job_doc.items if r.status in ('Pending', 'Failed', 'Paused')]
         if rows:
-            batches.append((frappe.get_doc('Label Template', job_doc.template), frappe.get_doc(job_doc.source_doctype, job_doc.source_name), rows, job_doc.items))
+            batches.append((template_for_job(job_doc), frappe.get_doc(job_doc.source_doctype, job_doc.source_name), rows, job_doc.items))
     if not batches:
         frappe.throw(_('Nothing pending to print.'))
     frappe.local.response.filename = f'{jobs[0]}.pdf' if len(jobs) == 1 else 'labels.pdf'
@@ -390,7 +403,9 @@ def print_job_on_server(job):
     printer_doc = frappe.get_doc('Manage Printer', job_doc.printer)
     if printer_doc.get('connection_type') != SERVER_CONNECTION:
         frappe.throw(_('Printer {0} is not set up for direct network printing.').format(printer_doc.name))
-    template = frappe.get_doc('Label Template', job_doc.template)
+    from .governance import template_for_job
+
+    template = template_for_job(job_doc)
     source = frappe.get_doc(job_doc.source_doctype, job_doc.source_name)
     result = {'printed': 0, 'failed': 0, 'error': None}
     pending = [r.name for r in job_doc.items if r.status in ('Pending', 'Failed', 'Paused')]
@@ -403,7 +418,7 @@ def print_job_on_server(job):
             if template.source_child_table and row.child_row_idx:
                 child_row = next((r for r in (source.get(template.source_child_table) or []) if int(r.idx) == int(row.child_row_idx)), None)
             code = render_label(template, source, child_row, row.serial_no, job_doc.printer,
-                                label_no=job_doc.items.index(row) + 1, label_count=total)
+                                label_no=job_doc.items.index(row) + 1, label_count=total, for_print=True)
             send_to_network_printer(printer_doc, code)
         except Exception as e:
             frappe.clear_messages() if hasattr(frappe, 'clear_messages') else None

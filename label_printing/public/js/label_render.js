@@ -32,12 +32,14 @@ label_printing.load_barcode_lib = function () {
 // object's scale as dots per module. `px_per_mm` converts to screen.
 label_printing.draw_barcode = function (node, el, px_per_mm) {
     const two_d = label_printing.BWIP_2D[el.type];
-    const bcid = two_d || label_printing.BWIP_TYPES[el.barcode_type] || "code128";
+    // GS1 symbols take the bracketed element string and check it again.
+    const bcid = el.gs1 ? (el.type === "DataMatrix" ? "gs1datamatrix" : "gs1-128") : (two_d || label_printing.BWIP_TYPES[el.barcode_type] || "code128");
     const fail = message => {
         const side = (el.w || 20) * px_per_mm;
         $(node).empty().css({ width: side, height: (two_d ? side : (el.h || 12) * px_per_mm), border: "1px dashed #c0392b", color: "#c0392b", fontSize: "10px", lineHeight: 1.2, overflow: "hidden", padding: "2px", background: "#fff" })
             .text(message).attr("title", message);
     };
+    if (el.error) return fail(el.error); // e.g. a GTIN with a wrong check digit: will not print
     label_printing.load_barcode_lib().then(lib => {
         if (!lib) return fail(__("Barcode preview unavailable"));
         const canvas = document.createElement("canvas");
@@ -73,7 +75,7 @@ label_printing.draw_barcode = function (node, el, px_per_mm) {
 // One element as a positioned DOM node. Coordinates in mm * px_per_mm.
 label_printing.element_node = function (el, px_per_mm) {
     const s = px_per_mm;
-    const $n = $('<div class="lp-el"></div>').attr("data-i", el.i).css({ position: "absolute", left: el.x * s, top: el.y * s, color: "#000", boxSizing: "border-box" });
+    const $n = $('<div class="lp-el"></div>').toggleClass("lp-part", !!el.part).attr("data-i", el.i).css({ position: "absolute", left: el.x * s, top: el.y * s, color: "#000", boxSizing: "border-box" });
     const deg = { "90": 90, "180": 180, "270": 270 }[String(el.rotation)] || 0;
     if (deg) $n.css({ transform: `rotate(${deg}deg)`, transformOrigin: "left top" });
 

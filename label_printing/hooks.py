@@ -33,7 +33,11 @@ doctype_list_js = {
 # unless an Active template with auto-print exists for that DocType.
 doc_events = {
     "*": {"on_submit": "label_printing.auto_print.on_submit"},
-    "Label Template": {"on_update": "label_printing.auto_print.clear_cache", "on_trash": "label_printing.auto_print.clear_cache"},
+    "Label Template": {
+        "validate": "label_printing.governance.validate_template",
+        "on_update": "label_printing.governance.after_template_save",
+        "on_trash": "label_printing.auto_print.clear_cache",
+    },
 }
 
 fixtures = []

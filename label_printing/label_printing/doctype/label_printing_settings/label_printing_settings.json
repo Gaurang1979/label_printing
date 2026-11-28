@@ -1,0 +1,54 @@
+{
+ "doctype": "DocType",
+ "name": "Label Printing Settings",
+ "module": "Label Printing",
+ "custom": 1,
+ "issingle": 1,
+ "field_order": [
+  "section_gs1",
+  "gs1_company_prefix",
+  "sscc_extension_digit"
+ ],
+ "fields": [
+  {
+   "fieldname": "section_gs1",
+   "label": "GS1 / SSCC",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "gs1_company_prefix",
+   "label": "GS1 Company Prefix",
+   "fieldtype": "Data",
+   "description": "6 to 12 digits, issued to your company by GS1. Needed for {sscc} on pallet / logistics labels."
+  },
+  {
+   "fieldname": "sscc_extension_digit",
+   "label": "SSCC Extension Digit",
+   "fieldtype": "Int",
+   "default": "0",
+   "description": "First digit of every SSCC (0-9). Use 0 unless you have a reason not to."
+  }
+ ],
+ "permissions": [
+  {
+   "role": "Label Printing Manager",
+   "read": 1
+  },
+  {
+   "role": "Label Printing User",
+   "read": 1
+  },
+  {
+   "role": "Label Printing Administrator",
+   "read": 1,
+   "write": 1,
+   "create": 1
+  },
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1
+  }
+ ]
+}

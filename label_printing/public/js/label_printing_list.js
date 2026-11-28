@@ -23,6 +23,6 @@ frappe.listview_settings['Label Print Job'].get_indicator = function (doc) {
     return [__(doc.status), color, 'status,=,' + doc.status];
 };
 frappe.listview_settings['Label Template'].get_indicator = function (doc) {
-    const color = {Active: 'green', Draft: 'orange', Archived: 'gray'}[doc.status] || 'gray';
+    const color = {Active: 'green', Draft: 'orange', 'Pending Approval': 'blue', Archived: 'gray'}[doc.status] || 'gray';
     return [__(doc.status), color, 'status,=,' + doc.status];
 };
