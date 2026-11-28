@@ -481,19 +481,42 @@ def print_job_on_server(job):
     return result
 
 
-@frappe.whitelist()
-def test_print_on_server(printer):
-    """One small test label on a network printer, in its own language."""
-    printer_doc = frappe.get_doc('Manage Printer', printer)
-    printer_doc.check_permission('read')
-    template = frappe._dict(label_width_mm=50, label_height_mm=25, media_type='Gap / Notch', source_child_table=None, objects=[
-        frappe._dict(object_type='Text', content='Label Printing test', x_mm=3, y_mm=3, width_mm=44, height_mm=5, font_size=32),
-        frappe._dict(object_type='Text', content=str(printer_doc.get('printer_name') or printer_doc.name), x_mm=3, y_mm=9, width_mm=44, height_mm=4, font_size=24),
-        frappe._dict(object_type='Text', content=str(frappe.utils.now_datetime())[:19], x_mm=3, y_mm=14, width_mm=44, height_mm=4, font_size=24),
+def _test_label_code(printer_doc):
+    """A small test label in the printer's own language, built exactly like
+    a real label -- so it carries the same darkness / speed / media
+    settings a real label would (ERPNext settings mode), or none of them
+    (printer's own settings). The bottom line says which."""
+    own = (printer_doc.get('settings_source') or '') != 'ERPNext settings'
+    mode = "Printer's own settings" if own else f"ERPNext: darkness {cint(printer_doc.get('darkness'))}, {printer_doc.get('print_method') or ''}"
+    template = frappe._dict(label_width_mm=50, label_height_mm=25, media_type=None, print_method=printer_doc.get('print_method'), source_child_table=None, objects=[
+        frappe._dict(object_type='Text', content='Label Printing test', x_mm=3, y_mm=2, width_mm=44, height_mm=5, font_size=32),
+        frappe._dict(object_type='Text', content=str(printer_doc.get('printer_name') or printer_doc.name), x_mm=3, y_mm=8, width_mm=44, height_mm=4, font_size=24),
+        frappe._dict(object_type='Text', content=str(frappe.utils.now_datetime())[:19], x_mm=3, y_mm=12.5, width_mm=44, height_mm=4, font_size=24),
+        frappe._dict(object_type='Text', content=mode, x_mm=3, y_mm=17, width_mm=44, height_mm=4, font_size=20, shrink_to_fit=1),
+        frappe._dict(object_type='Rectangle', x_mm=1, y_mm=1, width_mm=48, height_mm=23, font_size=2),
     ])
     elements = resolve_template(template, LabelContext(frappe._dict(doctype=None, name='TEST')))
-    send_to_network_printer(printer_doc, render_elements(template, elements, printer_doc))
-    return True
+    return render_elements(template, elements, printer_doc)
+
+
+@frappe.whitelist()
+def test_label(printer):
+    """Test label for any printer: sent by the server to a network printer,
+    returned for the workstation to send to a Browser Print printer."""
+    printer_doc = frappe.get_doc('Manage Printer', printer)
+    printer_doc.check_permission('read')
+    code = _test_label_code(printer_doc)
+    sent = False
+    if printer_doc.get('connection_type') == SERVER_CONNECTION:
+        send_to_network_printer(printer_doc, code)
+        sent = True
+    return {'code': code, 'sent': sent, 'printer': printer_doc.as_dict()}
+
+
+@frappe.whitelist()
+def test_print_on_server(printer):
+    """Kept for older scripts: one test label on a network printer."""
+    return bool(test_label(printer).get('sent'))
 
 
 # ---- printer maintenance commands -------------------------------------------------
