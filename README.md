@@ -143,7 +143,7 @@ To add labels to a new DocType (e.g. Delivery Note for shipping labels), no code
 
 A row/serial template opens the Print Label tool for that document, and a document-level template asks how many labels to print (useful for multi-carton shipments, printing `{doc name}-1`, `{doc name}-2`, ... as separate label identities).
 
-Reprints are done from the same dialog (tick **This is a reprint** and give a reason) or from the **Print Label** tool's *Print by Serial Number* tab, and are recorded in **Label Print Log**.
+A label can be printed again at any time, with no reason or approval; every print is recorded in **Label Print Log** (labels printed before are flagged *Printed Before*). The **Print Label** tool's *Print by Serial Number* tab prints a serial with the label it was printed with before, or with an Active template made for the **Serial No** DocType.
 
 ## Installation / update
 
@@ -159,7 +159,9 @@ bench build --app label_printing
 bench restart
 ```
 
-After updating, hard-refresh the browser (Ctrl+Shift+R) so the new JavaScript is loaded.
+After updating, hard-refresh the browser (Ctrl+Shift+R) so the new JavaScript is loaded. `clear-cache`, `build` and `restart` must all run even if `migrate` stops on another app's error: without them the site keeps serving the old scripts and settings, and the app's pages say so.
+
+On Frappe v16 the app appears on the apps screen and app switcher through `add_to_apps_screen`, and on the icon desktop through `label_printing/desktop_icon/label_printing.json`. No Workspace record is created any more.
 
 ## Home page
 

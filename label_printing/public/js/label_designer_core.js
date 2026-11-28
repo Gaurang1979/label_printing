@@ -1,3 +1,4 @@
+frappe.provide("label_printing"); // each file may load first; never assume another one created the namespace
 // Label Designer -- mounted inline in the Label Template form's Design tab.
 // Reads/writes the live frm.doc in place; the form's own Save persists it.
 //

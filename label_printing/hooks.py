@@ -18,9 +18,18 @@ add_to_apps_screen = [
         "has_permission": "label_printing.api.has_app_permission",
     }
 ]
-app_include_js = ["/assets/label_printing/js/manage_printer.js", "/assets/label_printing/js/browser_print.js", "/assets/label_printing/js/label_printing.js", "/assets/label_printing/js/label_render.js", "/assets/label_printing/js/label_designer_core.js", "/assets/label_printing/js/label_template.js", "/assets/label_printing/js/label_print_job.js"]
+# Order matters only for readability: every file creates the namespace itself.
+app_include_js = [
+    "/assets/label_printing/js/label_printing.js",
+    "/assets/label_printing/js/browser_print.js",
+    "/assets/label_printing/js/label_render.js",
+    "/assets/label_printing/js/label_designer_core.js",
+    "/assets/label_printing/js/label_template.js",
+    "/assets/label_printing/js/label_print_job.js",
+    "/assets/label_printing/js/manage_printer.js",
+]
 after_install = "label_printing.install.after_install"
-after_migrate = ["label_printing.install.remove_orphaned_designer_page", "label_printing.install.ensure_label_printing_workspace"]
+after_migrate = ["label_printing.install.remove_orphaned_designer_page", "label_printing.install.remove_legacy_workspace"]
 
 doctype_list_js = {
     "Label Template": "public/js/label_printing_list.js",

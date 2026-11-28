@@ -369,8 +369,6 @@ label_printing.print_document_label = async function(frm, template) {
         fields: [
             {fieldname:"copies", fieldtype:"Int", label:__("Number of Labels"), default:default_copies, reqd:1, description:__("e.g. one per carton / pallet")},
             {fieldname:"output", fieldtype:"Select", label:__("Print to"), options:[{value:"zebra", label:__("Label printer")}, {value:"pdf", label:__("PDF (any normal printer)")}], default:(template.page_format && template.page_format !== "Roll") ? "pdf" : "zebra", reqd:1},
-            {fieldname:"reprint", fieldtype:"Check", label:__("This is a reprint (damaged label)")},
-            {fieldname:"reprint_reason", fieldtype:"Data", label:__("Reprint Reason"), depends_on:"eval:doc.reprint", mandatory_depends_on:"eval:doc.reprint"},
         ],
         primary_action_label: __("Print"),
         async primary_action(values) {
@@ -381,7 +379,6 @@ label_printing.print_document_label = async function(frm, template) {
             await fn(null, ids, {
                 source_doctype: frm.doctype, source_name: frm.doc.name,
                 template: template.name, printer: template.printer,
-                reprint: !!values.reprint, reprint_reason: values.reprint_reason || null,
             });
         },
     });

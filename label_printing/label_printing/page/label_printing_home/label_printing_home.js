@@ -7,6 +7,15 @@ frappe.pages['label-printing-home'].on_page_load = function (wrapper) {
     const esc = v => frappe.utils.escape_html(String(v == null ? '' : v));
     const go = route => frappe.set_route(route);
 
+    const lp = window.label_printing || {};
+    if (!(lp.browser_print && typeof lp.browser_print.list_devices === 'function') || typeof lp.execute_job_by_name !== 'function' || typeof lp.new_from_starter !== 'function') {
+        $root.html(`<div style="max-width:760px;padding:16px;border:1px solid var(--border-color);border-radius:8px;background:var(--card-bg)">
+            <h5>${__('Label Printing was updated, but this site is still serving old scripts')}</h5>
+            <p>${__('On the server, run these, then press Ctrl+Shift+R in the browser:')}</p>
+            <pre>bench --site ${frappe.boot.sitename || '&lt;site&gt;'} clear-cache\nbench build --app label_printing\nbench restart</pre></div>`);
+        return;
+    }
+
     page.set_primary_action(__('Print Labels'), () => go('print-label'), 'printer');
     page.set_secondary_action(__('Refresh'), () => load());
 
@@ -134,18 +143,28 @@ frappe.pages['label-printing-home'].on_page_load = function (wrapper) {
 
     async function check_agent() {
         const $s = $root.find('.lph-status').removeClass('ok bad');
-        const $t = $s.find('.lph-status-text').text(__('Checking Zebra Browser Print...'));
+        const $t = $s.find('.lph-status-text');
         const printer = data && data.default_printer;
-        const printer_text = printer ? __('Default printer: {0}', [printer.printer_name || printer.name]) : __('No default printer is set up yet.');
-        $s.find('.lph-test').toggle(false);
+        $s.find('.lph-test').toggle(!!printer);
+        if (!printer) {
+            $t.text(__('No default printer is set up yet. Add one under Printers; PDF printing works without one.'));
+            return;
+        }
+        const shown = printer.printer_name || printer.name;
+        if (printer.connection_type === label_printing.SERVER_CONNECTION) {
+            // A network printer is driven by the server; nothing to check in this browser.
+            $s.addClass('ok');
+            $t.text(__('Default printer: {0} (network, {1}:{2}) - printed by the server. Use Test Print to check it.', [shown, printer.ip_address || '?', cint(printer.port) || 9100]));
+            return;
+        }
+        $t.text(__('Checking Zebra Browser Print for {0}...', [shown]));
         try {
-            const devices = await label_printing.browser_print.list_devices();
-            $s.addClass(devices.length ? 'ok' : 'bad');
-            $t.text((devices.length ? __('Zebra Browser Print is running ({0}).', [devices.map(d => d.name).join(', ')]) : __('Zebra Browser Print is running, but it found no printer.')) + ' ' + printer_text);
-            $s.find('.lph-test').toggle(!!printer);
+            const device = await label_printing.browser_print.resolve_device(printer);
+            $s.addClass('ok');
+            $t.text(__('Default printer: {0} - connected through Zebra Browser Print on this computer.', [device.name || shown]));
         } catch (e) {
             $s.addClass('bad');
-            $t.text(e.message + ' ' + __('PDF printing still works.'));
+            $t.text(__('Default printer {0} is not reachable from this computer: {1} PDF printing still works.', [shown, e.message]));
         }
     }
     $root.find('.lph-recheck').on('click', check_agent);

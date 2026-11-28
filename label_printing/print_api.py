@@ -256,6 +256,11 @@ def create_job(template_doc, source_doctype, source_name, printer, serials, chil
     max_width = flt(frappe.db.get_value('Manage Printer', printer, 'maximum_print_width_mm') or 0)
     if media.kind == 'roll' and max_width and media.page_w > max_width + 0.01:
         frappe.throw(_('The label row is {0} mm wide ({1} across), wider than printer {2} can print ({3} mm).').format(round(media.page_w, 1), media.cols, printer, max_width))
+    if not reprint:
+        # informational only: was any of these labels printed before for this document?
+        reprint = bool(frappe.db.exists('Label Print Log', {
+            'source_doctype': source_doctype, 'source_name': source_name, 'template': template_doc.name, 'serial_no': ['in', list(serials)],
+        }))
     job = frappe.get_doc({
         'doctype': 'Label Print Job', 'source_doctype': source_doctype, 'source_name': source_name,
         'template': template_doc.name, 'template_version': template_doc.version, 'printer': printer,
@@ -273,8 +278,9 @@ def create_job(template_doc, source_doctype, source_name, printer, serials, chil
 def create_print_job(source_doctype,source_name,template,printer,serials,child_table=None,child_row_idx=None,reprint=False,reprint_reason=None):
     if isinstance(serials,str): serials=frappe.parse_json(serials)
     if not serials: frappe.throw(_('Select at least one serial number.'))
+    # Printing a label again needs no reason or approval: `reprint` is kept only
+    # as a flag in the job / log (set automatically in create_job).
     reprint=cint(reprint) if not isinstance(reprint,bool) else reprint
-    if reprint and not reprint_reason: frappe.throw(_('Reprint reason is required.'))
     template_doc=frappe.get_doc('Label Template',template)
     if template_doc.status!='Active': frappe.throw(_('Only an Active template can be printed.'))
     _validate_serials_against_source(template_doc,source_doctype,source_name,child_row_idx,serials)

@@ -9,8 +9,6 @@ class LabelPrintJob(Document):
         self.pending_labels = self.total_labels - self.printed_labels
         if self.template:
             self.template_version = frappe.db.get_value("Label Template", self.template, "version") or 1
-        if self.reprint and not self.reprint_reason:
-            frappe.throw("Reprint reason is required for a reprint job.")
 
     def before_submit(self):
         # Set here (not via self.save() inside on_submit, which re-saved an

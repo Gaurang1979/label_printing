@@ -9,6 +9,23 @@ frappe.pages['print-label'].on_page_load = function (wrapper) {
     const $root = $(wrapper).find('.layout-main-section');
     page.set_secondary_action(__('Label Printing Home'), () => frappe.set_route('label-printing-home'));
 
+    // This page needs the app's shared scripts. If the site is still serving
+    // old ones (after an update without clear-cache / build / restart, or a
+    // browser cache), say exactly that instead of failing in odd places.
+    const lp = window.label_printing || {};
+    const stale = ['print_job', 'make_ids', 'fetch_layout', 'draw_label'].filter(k => typeof lp[k] !== 'function')
+        .concat(lp.browser_print && typeof lp.browser_print.list_devices === 'function' ? [] : ['browser_print']);
+    if (stale.length) {
+        $root.html(`<div style="max-width:760px;padding:16px;border:1px solid var(--border-color);border-radius:8px;background:var(--card-bg)">
+            <h5>${__('Label Printing was updated, but this site is still serving old scripts')}</h5>
+            <p>${__('On the server, run these, then press Ctrl+Shift+R in the browser:')}</p>
+            <pre>bench --site ${frappe.boot.sitename || '&lt;site&gt;'} clear-cache
+bench build --app label_printing
+bench restart</pre>
+            <p class="text-muted">${__('Missing: {0}', [stale.join(', ')])}</p></div>`);
+        return;
+    }
+
     $root.html(`
 <style>
 .pl-wrap{display:flex;flex-direction:column;gap:14px;max-width:1280px}
@@ -78,7 +95,7 @@ frappe.pages['print-label'].on_page_load = function (wrapper) {
   <div class="pl-top">
     <div class="pl-tabs">
       <button type="button" class="pl-tab-btn active" data-tab="doc">${__('Print by Document')}</button>
-      <button type="button" class="pl-tab-btn" data-tab="serial">${__('Reprint by Serial Number')}</button>
+      <button type="button" class="pl-tab-btn" data-tab="serial">${__('Print by Serial Number')}</button>
     </div>
     <div class="pl-agent"><span class="pl-dot"></span><span class="pl-agent-text"></span></div>
   </div>
@@ -128,7 +145,7 @@ frappe.pages['print-label'].on_page_load = function (wrapper) {
             <div class="pl-item-results" style="display:none"></div>
           </div>
           <div class="pl-selected-item-wrap"></div>
-          <div class="pl-preview-note" style="margin-top:12px">${__('Only serials printed before can be reprinted here; the original label and printer are reused. For a first print, use Print by Document.')}</div>
+          <div class="pl-preview-note pl-serial-note" style="margin-top:12px">${__('A serial printed before uses its original label. Others use the Active label template made for the Serial No document type.')}</div>
         </div>
         <div class="pl-panel">
           <div class="pl-label">${__('Label preview')}</div>
@@ -151,10 +168,8 @@ frappe.pages['print-label'].on_page_load = function (wrapper) {
 
   <div class="pl-bar">
     <div class="pl-bar-count"><b class="pl-bar-title"></b><div class="pl-bar-sub"></div><div class="pl-progress"><div></div></div></div>
-    <label class="pl-reprint-label"><input type="checkbox" class="pl-is-reprint"> ${__('Reprint')}</label>
-    <input type="text" class="pl-input pl-reason" placeholder="${__('Reason for reprint')}" style="display:none">
     <select class="pl-select pl-output">
-      <option value="zebra">${__('Zebra printer')}</option>
+      <option value="zebra">${__('Label printer')}</option>
       <option value="pdf">${__('PDF (normal printer)')}</option>
     </select>
     <button type="button" class="btn btn-primary pl-print" disabled>${__('Print')}</button>
@@ -176,20 +191,42 @@ frappe.pages['print-label'].on_page_load = function (wrapper) {
 
     // ---- Output + Zebra Browser Print status -----------------------------
     const output = () => $r.find('.pl-output').val() || 'zebra';
+    // Says where the chosen label will print. Zebra Browser Print is only
+    // probed when the label's printer actually uses it -- a network printer
+    // is printed by the server and needs nothing on this computer.
+    const printer_cache = {};
+    function get_printer(name) {
+        if (!printer_cache[name]) printer_cache[name] = api('label_printing.api.get_printer', { printer: name }).catch(() => null);
+        return printer_cache[name];
+    }
+    let agent_seq = 0;
     async function check_agent() {
+        const seq = ++agent_seq;
         const $a = $r.find('.pl-agent').removeClass('ok bad');
         const $t = $a.find('.pl-agent-text').removeAttr('title');
-        if (output() !== 'zebra') return $t.text(__('Printing to PDF.'));
-        $t.text(__('Checking Zebra Browser Print...'));
+        const set = (cls, text, title) => { if (seq !== agent_seq) return; $a.removeClass('ok bad').addClass(cls); $t.text(text); if (title) $t.attr('title', title); };
+        if (output() !== 'zebra') return set('', __('Output: PDF for a normal printer.'));
+        const printer_name = state.tab === 'doc' && state.template ? state.template.printer : null;
+        if (!printer_name) return set('', state.tab === 'doc' ? __('Choose a label to see where it prints.') : __('Each serial prints on its label\'s printer.'));
+        const printer = await get_printer(printer_name);
+        const shown = (printer && (printer.printer_name || printer.name)) || printer_name;
+        if (printer && printer.connection_type === label_printing.SERVER_CONNECTION) {
+            return set('ok', __('Printer: {0} (network, {1}:{2}) - printed by the server', [shown, printer.ip_address || '?', cint(printer.port) || 9100]));
+        }
+        set('', __('Checking Zebra Browser Print for {0}...', [shown]));
         try {
-            const devices = await label_printing.browser_print.list_devices();
-            $a.addClass(devices.length ? 'ok' : 'bad');
-            $t.text(devices.length ? __('Zebra Browser Print: {0}', [devices.map(d => d.name).join(', ')]) : __('Zebra Browser Print is running, but no printer was found.'));
+            const device = await label_printing.browser_print.resolve_device(printer || {});
+            set('ok', __('Printer: {0} - connected through Zebra Browser Print', [device.name || shown]));
         } catch (e) {
-            $a.addClass('bad');
-            $t.text(__('Zebra Browser Print is not reachable. Start it, or print to PDF.')).attr('title', e.message);
+            set('bad', __('Printer {0} is not reachable from this computer. Click for help, or choose PDF.', [shown]), e.message);
         }
     }
+    $r.find('.pl-agent').css('cursor', 'pointer').on('click', function () {
+        const detail = $(this).find('.pl-agent-text').attr('title');
+        if (!$(this).hasClass('bad') || !detail) return;
+        frappe.msgprint({ title: __('Printer not reachable'), indicator: 'red', message: `<p>${esc(detail)}</p>
+            <p>${__('Zebra Browser Print is a small program from Zebra that must be installed and running on this computer, with the printer added in it. If your printer is on the network, you can instead set its Connection Type to "Network - Direct from Server" in Manage Printer, and nothing is needed on this computer.')}</p>` });
+    });
     $r.find('.pl-output').on('change', () => { check_agent(); refresh_bar(); });
 
     // ---- Action bar -------------------------------------------------------
@@ -201,15 +238,10 @@ frappe.pages['print-label'].on_page_load = function (wrapper) {
         const p = current_plan();
         const count = p ? p.jobs.reduce((n, j) => n + j.ids.length, 0) : 0;
         const serial_tab = state.tab === 'serial';
-        const $rp = $r.find('.pl-is-reprint');
-        if (serial_tab) $rp.prop('checked', true);
-        $rp.prop('disabled', serial_tab);
-        $r.find('.pl-reason').toggle($rp.is(':checked'));
         $r.find('.pl-bar-title').text(count ? __('{0} label(s) ready to print', [count]) : __('Nothing selected'));
-        $r.find('.pl-bar-sub').text((p && p.note) || (count ? '' : (serial_tab ? __('Select an item, then tick the serial numbers to reprint.') : __('Choose a label and a document, then select what to print.'))));
+        $r.find('.pl-bar-sub').text((p && p.note) || (count ? '' : (serial_tab ? __('Select an item, then tick the serial numbers to print.') : __('Choose a label and a document, then select what to print.'))));
         $r.find('.pl-print').prop('disabled', !count).text(count ? (output() === 'pdf' ? __('Create PDF ({0})', [count]) : __('Print {0} label(s)', [count])) : __('Print'));
     }
-    $r.find('.pl-is-reprint').on('change', refresh_bar);
 
     async function run_print(ids, options) {
         const fn = output() === 'pdf' ? label_printing.print_job_pdf : label_printing.print_job;
@@ -226,12 +258,6 @@ frappe.pages['print-label'].on_page_load = function (wrapper) {
     // The one place anything on this page prints from.
     async function print_plan(p) {
         if (state.busy || !p || !p.jobs.length) return;
-        const reprint = $r.find('.pl-is-reprint').is(':checked');
-        const reason = ($r.find('.pl-reason').val() || '').trim();
-        if (reprint && !reason) {
-            $r.find('.pl-reason').show().focus();
-            return frappe.show_alert({ message: __('Enter a reason for the reprint.'), indicator: 'orange' });
-        }
         const total = p.jobs.reduce((n, j) => n + j.ids.length, 0);
         let done = 0, res = {};
         const $fill = $r.find('.pl-progress').show().find('div').css('width', '0');
@@ -245,10 +271,7 @@ frappe.pages['print-label'].on_page_load = function (wrapper) {
         $r.find('.pl-bar-sub').text('');
         show();
         for (const job of p.jobs) {
-            res = await run_print(job.ids, Object.assign({}, job.options, {
-                reprint: reprint || !!job.options.reprint, reprint_reason: reason || null,
-                on_progress: () => { done++; show(); },
-            }));
+            res = await run_print(job.ids, Object.assign({}, job.options, { on_progress: () => { done++; show(); } }));
             if (res.error) break; // don't keep creating jobs against a printer that isn't working
         }
         state.busy = false;
@@ -267,8 +290,8 @@ frappe.pages['print-label'].on_page_load = function (wrapper) {
         $r.find('.pl-tab-btn').removeClass('active'); $(this).addClass('active');
         $r.find('.pl-tab-body').removeClass('active');
         $r.find(`.pl-tab-body[data-tab-body="${state.tab}"]`).addClass('active');
-        if (state.tab === 'doc') $r.find('.pl-is-reprint').prop('checked', false);
         refresh_bar();
+        check_agent();
     });
 
     // ---- Label preview ----------------------------------------------------
@@ -353,8 +376,9 @@ frappe.pages['print-label'].on_page_load = function (wrapper) {
         state.filters = [];
         // Sheet layouts only print as PDF; switch the output for the operator.
         const sheet = t.page_format && t.page_format !== 'Roll';
-        if (sheet && output() !== 'pdf') { $r.find('.pl-output').val('pdf'); check_agent(); }
+        if (sheet && output() !== 'pdf') $r.find('.pl-output').val('pdf');
         $r.find('.pl-output option[value="zebra"]').prop('disabled', !!sheet);
+        check_agent();
         show_main_preview();
         await load_filter_fields();
         await maybe_show_step4();
@@ -650,7 +674,7 @@ frappe.pages['print-label'].on_page_load = function (wrapper) {
             <div class="pl-label">${__('Number of labels')}</div>
             <input type="number" class="pl-input pl-copies" value="${default_copies}" min="1" style="max-width:140px">
             <div class="pl-preview-note">${__('One label per carton or pallet. With more than one, labels are numbered {0}-1, {0}-2, ...', [esc(state.doc_name)])}</div>
-            ${already ? `<div class="pl-preview-note">${__('{0} label(s) were already printed for this document. Tick Reprint below to replace a damaged label.', [already])}</div>` : ''}
+            ${already ? `<div class="pl-preview-note">${__('{0} label(s) were already printed for this document. Printing again is allowed.', [already])}</div>` : ''}
         `);
         $panel.find('.pl-copies').on('input change', () => {
             refresh_bar();
@@ -691,9 +715,18 @@ frappe.pages['print-label'].on_page_load = function (wrapper) {
         $r.find('.pl-step-serials').removeClass('pl-disabled');
         await load_serials_for_item();
     }
+    // Where a serial's label comes from: the label it was printed with
+    // before, otherwise an Active template made for the Serial No DocType.
+    let serial_template = undefined;
     const find_source = async s => {
         if (s._source === undefined) {
             try { s._source = await api('label_printing.print_api.find_reprint_source', { serial_no: s.name }) || null; } catch (e) { s._source = null; }
+            if (!s._source) {
+                if (serial_template === undefined) {
+                    try { serial_template = ((await api('label_printing.api.get_print_buttons', { doctype: 'Serial No' })) || []).find(t => !t.source_child_table) || null; } catch (e) { serial_template = null; }
+                }
+                if (serial_template) s._source = { source_doctype: 'Serial No', source_name: s.name, template: serial_template.name, printer: serial_template.printer, fresh: true };
+            }
         }
         return s._source;
     };
@@ -716,7 +749,7 @@ frappe.pages['print-label'].on_page_load = function (wrapper) {
                     <label style="margin:0"><input type="checkbox" class="pl-serial-item-check" data-idx="${idx}" ${source ? '' : 'disabled'}></label>
                     <div class="pl-item-group-info">
                         <div class="pl-item-group-title">${esc(s.name)}</div>
-                        <div class="pl-item-group-sub">${s.warehouse ? esc(s.warehouse) + ' · ' : ''}<span class="pl-tag-status">${esc(s.status || '')}</span> · ${source ? esc(source.template) + ' · ' + esc(source.source_doctype) + ' ' + esc(source.source_name) : __('never printed')}</div>
+                        <div class="pl-item-group-sub">${s.warehouse ? esc(s.warehouse) + ' · ' : ''}<span class="pl-tag-status">${esc(s.status || '')}</span> · ${source ? esc(source.template) + (source.fresh ? '' : ' · ' + esc(source.source_doctype) + ' ' + esc(source.source_name) + ' · ' + __('printed before')) : __('no label template for Serial No yet')}</div>
                     </div>
                 </div>
             </div>`);
@@ -735,7 +768,7 @@ frappe.pages['print-label'].on_page_load = function (wrapper) {
         const jobs = all_serial_checks().filter(':checked').map(function () {
             const s = serial_state.serials[$(this).attr('data-idx')];
             const src = s && s._source;
-            return src ? [{ ids: [s.name], options: { source_doctype: src.source_doctype, source_name: src.source_name, template: src.template, printer: src.printer, reprint: true } }] : [];
+            return src ? [{ ids: [s.name], options: { source_doctype: src.source_doctype, source_name: src.source_name, template: src.template, printer: src.printer } }] : [];
         }).get();
         return jobs.length ? { jobs } : null;
     };
