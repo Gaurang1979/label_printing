@@ -58,6 +58,7 @@ frappe.ui.form.on('Label Template', {
         });
     },
     printer(frm) { label_printing.validate_printer_width(frm); },
+    number_of_ups(frm) { label_printing.validate_printer_width(frm); },
     media_type(frm) { label_printing.refresh_designer_if_ready(frm); },
     label_width_mm(frm) { label_printing.validate_printer_width(frm); label_printing.refresh_designer_if_ready(frm); },
     label_height_mm(frm) { label_printing.validate_printer_width(frm); label_printing.refresh_designer_if_ready(frm); }
@@ -119,7 +120,10 @@ label_printing.validate_printer_width = function(frm) {
     if (!frm.doc.printer || !frm.doc.label_width_mm) return;
     frappe.db.get_value('Manage Printer', frm.doc.printer, 'maximum_print_width_mm', r => {
         const max_width = flt(r.message && r.message.maximum_print_width_mm);
-        if (max_width && flt(frm.doc.label_width_mm) > max_width) frappe.msgprint({title:__('Label Width Exceeds Printer Capability'),indicator:'red',message:__('Template width {0} mm exceeds printer maximum printable width {1} mm.',[frm.doc.label_width_mm,max_width])});
+        const cols = Math.max(1, cint(frm.doc.number_of_ups) || 1);
+        const row_width = cols * flt(frm.doc.label_width_mm) + (cols - 1) * flt(frm.doc.horizontal_gap_mm);
+        if ((frm.doc.page_format || 'Roll') !== 'Roll') return; // sheets go to a normal printer
+        if (max_width && row_width > max_width + 0.01) frappe.msgprint({title:__('Label Width Exceeds Printer Capability'),indicator:'red',message:__('The label row is {0} mm wide ({1} across), more than the printer can print ({2} mm).',[row_width,cols,max_width])});
     });
 };
 
@@ -142,13 +146,23 @@ label_printing.pick_stock_size = async function(frm) {
     const d = new frappe.ui.Dialog({
         title: __('Label stock size'),
         fields: [{fieldname: 'size', fieldtype: 'Select', label: __('Size'), reqd: 1, options: sizes.map((s, i) => ({value: String(i), label: s.label})), default: '0',
-            description: __('Sets Label Width and Label Height. Objects keep their positions; check nothing falls outside the new size.')}],
+            description: __('Sets the label size and, for multi-column rolls and sheets, the columns, rows, gaps and margins. Sheet margins vary by brand: print one test page on plain paper and adjust. Objects keep their positions.')}],
         primary_action_label: __('Apply'),
         async primary_action(values) {
             const size = sizes[cint(values.size)];
             d.hide();
             await frm.set_value('label_width_mm', size.width);
             await frm.set_value('label_height_mm', size.height);
+            // Presets also set how labels sit on the roll / sheet.
+            await frm.set_value('page_format', size.page || 'Roll');
+            await frm.set_value('number_of_ups', size.cols || 1);
+            await frm.set_value('sheet_rows', size.rows || 1);
+            await frm.set_value('horizontal_gap_mm', size.hgap || 0);
+            if (size.page) {
+                await frm.set_value('vertical_gap_mm', size.vgap || 0);
+                await frm.set_value('sheet_margin_left_mm', size.left || 0);
+                await frm.set_value('sheet_margin_top_mm', size.top || 0);
+            }
             const outside = (frm.doc.objects || []).filter(o => flt(o.x_mm) + flt(o.width_mm) > size.width || flt(o.y_mm) + flt(o.height_mm) > size.height).length;
             if (outside) frappe.msgprint(__('{0} object(s) now extend beyond the label. Move or resize them in the designer.', [outside]));
         },

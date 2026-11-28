@@ -339,7 +339,7 @@ frappe.pages['print-label'].on_page_load = function (wrapper) {
         templates.forEach(t => {
             const card = $(`<div class="pl-card" data-name="${esc(t.name)}">
                 <div class="pl-card-title">${esc(t.print_button_label || t.name)}</div>
-                <div class="pl-card-sub">${t.source_child_table ? __('One per item / serial number') : __('One per document')}<span class="pl-card-size"></span></div>
+                <div class="pl-card-sub">${t.source_child_table ? __('One per item / serial number') : __('One per document')}<span class="pl-card-size"></span>${(t.page_format && t.page_format !== 'Roll') ? ' · ' + esc(__(t.page_format)) : (cint(t.number_of_ups) > 1 ? ' · ' + __('{0} across', [cint(t.number_of_ups)]) : '')}</div>
             </div>`);
             get_template(t.name).then(tpl => card.find('.pl-card-size').text(` · ${flt(tpl.label_width_mm)} × ${flt(tpl.label_height_mm)} mm`), () => {});
             card.on('click', () => select_template(t));
@@ -351,6 +351,10 @@ frappe.pages['print-label'].on_page_load = function (wrapper) {
         $r.find('.pl-template-cards .pl-card').removeClass('selected').filter(function () { return $(this).attr('data-name') === t.name; }).addClass('selected');
         state.template = t;
         state.filters = [];
+        // Sheet layouts only print as PDF; switch the output for the operator.
+        const sheet = t.page_format && t.page_format !== 'Roll';
+        if (sheet && output() !== 'pdf') { $r.find('.pl-output').val('pdf'); check_agent(); }
+        $r.find('.pl-output option[value="zebra"]').prop('disabled', !!sheet);
         show_main_preview();
         await load_filter_fields();
         await maybe_show_step4();

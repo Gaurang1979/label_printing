@@ -23,6 +23,17 @@ STOCK_SIZES = [
     {'label': '40 x 30 mm', 'width': 40, 'height': 30},
     {'label': '38 x 25 mm', 'width': 38, 'height': 25},
     {'label': '25 x 15 mm - small asset', 'width': 25, 'height': 15},
+    # multi-column rolls
+    {'label': 'Roll, 2 across: 50 x 25 mm, 3 mm gap', 'width': 50, 'height': 25, 'cols': 2, 'hgap': 3},
+    {'label': 'Roll, 2 across: 38 x 25 mm, 3 mm gap', 'width': 38, 'height': 25, 'cols': 2, 'hgap': 3},
+    {'label': 'Roll, 3 across: 33 x 15 mm, 2 mm gap', 'width': 33, 'height': 15, 'cols': 3, 'hgap': 2},
+    # A4 sheets (typical die-cut layouts; margins vary by brand -- print one test page and adjust)
+    {'label': 'A4 sheet, 65 labels: 38.1 x 21.2 mm (5 x 13)', 'width': 38.1, 'height': 21.2, 'page': 'A4 Sheet', 'cols': 5, 'rows': 13, 'left': 4.75, 'top': 10.7, 'hgap': 2.5, 'vgap': 0},
+    {'label': 'A4 sheet, 24 labels: 63.5 x 33.9 mm (3 x 8)', 'width': 63.5, 'height': 33.9, 'page': 'A4 Sheet', 'cols': 3, 'rows': 8, 'left': 7.25, 'top': 12.9, 'hgap': 2.5, 'vgap': 0},
+    {'label': 'A4 sheet, 21 labels: 63.5 x 38.1 mm (3 x 7)', 'width': 63.5, 'height': 38.1, 'page': 'A4 Sheet', 'cols': 3, 'rows': 7, 'left': 7.25, 'top': 15.15, 'hgap': 2.5, 'vgap': 0},
+    {'label': 'A4 sheet, 14 labels: 99.1 x 38.1 mm (2 x 7)', 'width': 99.1, 'height': 38.1, 'page': 'A4 Sheet', 'cols': 2, 'rows': 7, 'left': 4.65, 'top': 15.15, 'hgap': 2.5, 'vgap': 0},
+    {'label': 'A4 sheet, 8 labels: 99.1 x 67.7 mm (2 x 4)', 'width': 99.1, 'height': 67.7, 'page': 'A4 Sheet', 'cols': 2, 'rows': 4, 'left': 4.65, 'top': 13.1, 'hgap': 2.5, 'vgap': 0},
+    {'label': 'A4 sheet, 4 labels: 105 x 148.5 mm (2 x 2)', 'width': 105, 'height': 148.5, 'page': 'A4 Sheet', 'cols': 2, 'rows': 2, 'left': 0, 'top': 0, 'hgap': 0, 'vgap': 0},
 ]
 
 

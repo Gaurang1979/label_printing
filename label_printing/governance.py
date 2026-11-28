@@ -22,7 +22,8 @@ from frappe.utils import cint
 from .layout import LabelContext, as_template, evaluate_condition
 
 APPROVER_ROLES = {'Label Printing Administrator', 'System Manager'}
-TEMPLATE_KEYS = ('label_width_mm', 'label_height_mm', 'number_of_ups', 'orientation', 'media_type', 'vertical_gap_mm',
+TEMPLATE_KEYS = ('label_width_mm', 'label_height_mm', 'page_format', 'sheet_rows', 'sheet_margin_left_mm', 'sheet_margin_top_mm',
+                 'sheet_width_mm', 'sheet_height_mm', 'number_of_ups', 'orientation', 'media_type', 'vertical_gap_mm',
                  'horizontal_gap_mm', 'source_doctype', 'source_child_doctype', 'source_child_table')
 OBJECT_KEYS = ('object_type', 'content', 'fieldname', 'fixed_text', 'barcode_type', 'font', 'font_size', 'alignment', 'wrap',
                'max_lines', 'shrink_to_fit', 'inverse', 'hide_if_empty', 'show_text', 'print_condition', 'gs1', 'table_field',

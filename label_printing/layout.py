@@ -502,6 +502,38 @@ def resolve_template(template, ctx, strict=False):
     return elements
 
 
+SHEET_SIZES = {'A4 Sheet': (210.0, 297.0), 'Letter Sheet': (215.9, 279.4)}
+
+
+def media_layout(template):
+    """How labels sit on the physical media.
+
+    Roll: `cols` labels side by side across the roll; one row at a time
+    goes to the printer (the row is the 'page').
+    Sheet: `cols` x `rows` labels on an A4 / Letter / custom page, with
+    margins from the sheet edge -- for normal printers, PDF only.
+    """
+    width, height = flt(template.get('label_width_mm')), flt(template.get('label_height_mm'))
+    cols = max(1, cint(template.get('number_of_ups')) or 1)
+    hgap, vgap = max(0.0, flt(template.get('horizontal_gap_mm'))), max(0.0, flt(template.get('vertical_gap_mm')))
+    page_format = template.get('page_format') or 'Roll'
+    if page_format == 'Roll':
+        return frappe._dict(kind='roll', cols=cols, rows=1, w=width, h=height, hgap=hgap, vgap=vgap,
+                            page_w=cols * width + (cols - 1) * hgap, page_h=height, margin_left=0.0, margin_top=0.0)
+    page_w, page_h = SHEET_SIZES.get(page_format) or (flt(template.get('sheet_width_mm')) or 210.0, flt(template.get('sheet_height_mm')) or 297.0)
+    return frappe._dict(kind='sheet', cols=cols, rows=max(1, cint(template.get('sheet_rows')) or 1), w=width, h=height, hgap=hgap, vgap=vgap,
+                        page_w=page_w, page_h=page_h, margin_left=max(0.0, flt(template.get('sheet_margin_left_mm'))),
+                        margin_top=max(0.0, flt(template.get('sheet_margin_top_mm'))))
+
+
+def offset_elements(elements, dx, dy=0.0):
+    """Copies of `elements` moved by (dx, dy) mm -- used to place the 2nd,
+    3rd ... label of a multi-column row."""
+    if not dx and not dy:
+        return elements
+    return [dict(el, x=el['x'] + dx, y=el['y'] + dy) for el in elements]
+
+
 def as_template(data):
     """A Label Template as attribute-style dicts, from a saved document, a
     form's unsaved doc JSON, or a plain dict."""

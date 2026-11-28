@@ -64,6 +64,11 @@ label_printing.execute_job_by_name = async function(job_name, frm=null, opts={})
     if (!rows.length) { frappe.show_alert({message:__("Nothing left to print in {0}.", [job.name]), indicator:"blue"}); return result; }
 
     const printer = await frappe.call({method:"label_printing.api.get_printer", args:{printer:job.printer}}).then(r=>r.message);
+    const media = await frappe.call({method:"label_printing.print_api.get_job_media", args:{job:job.name}}).then(r=>r.message, () => null) || {kind:"roll", ups:1};
+    if (media.kind === "sheet") {
+        return fail(__("This label prints on sheets"), __("The template of Print Job {0} is laid out on sheets for a normal printer. Choose PDF as the output (or Print as PDF on the job).", [job.name]));
+    }
+    const ups = Math.max(1, cint(media.ups) || 1);
 
     // Network printers are driven by the server: it renders and sends every
     // pending label itself and reports back.
@@ -91,29 +96,36 @@ label_printing.execute_job_by_name = async function(job_name, frm=null, opts={})
         return fail(__("Cannot reach the label printer"), __("{0} Print Job {1} was kept; use Print / Resume on it once this is fixed.", [(e && e.message) || String(e), job.name]));
     }
 
-    for (const row of rows) {
+    // A multi-column roll prints `ups` labels side by side in one go, so
+    // labels are sent (and then marked) one physical row at a time.
+    for (let start = 0; start < rows.length; start += ups) {
+        const chunk = rows.slice(start, start + ups);
+        const names = chunk.map(r => r.serial_no).join(", ");
         let sent = false;
         try {
-            const zpl = await frappe.call({method:"label_printing.print_api.get_label_zpl", args:{job:job.name, serial_no:row.serial_no, row_name:row.name}}).then(r=>r.message);
+            const zpl = await frappe.call({method:"label_printing.print_api.get_label_zpl", args:{job:job.name, row_names:chunk.map(r => r.name)}}).then(r=>r.message);
             await bp.send(device, zpl);
             sent = true;
-            await frappe.call({method:"label_printing.print_api.mark_printed", args:{job:job.name, serial_no:row.serial_no, row_name:row.name}});
-            result.printed++;
-            if (opts.on_progress) opts.on_progress(row.serial_no);
+            for (const row of chunk) {
+                await frappe.call({method:"label_printing.print_api.mark_printed", args:{job:job.name, serial_no:row.serial_no, row_name:row.name}});
+                result.printed++;
+                if (opts.on_progress) opts.on_progress(row.serial_no);
+            }
         } catch (e) {
             const message = (e && e.message) || String(e);
             if (sent) {
-                // The label physically printed; only the bookkeeping failed.
-                // Don't mark it failed (that would reprint it on resume).
-                result.printed++;
-                fail(__("Label printed, but could not be recorded"), __("Label {0} was sent to the printer, but updating Print Job {1} failed: {2}", [row.serial_no, job.name, message]));
+                // The labels physically printed; only the bookkeeping failed.
+                // Don't mark them failed (that would reprint them on resume).
+                fail(__("Label printed, but could not be recorded"), __("{0} was sent to the printer, but updating Print Job {1} failed: {2}", [names, job.name, message]));
                 break;
             }
-            result.failed++;
-            try {
-                await frappe.call({method:"label_printing.print_api.mark_failed", args:{job:job.name, serial_no:row.serial_no, row_name:row.name, error_message:message}});
-            } catch (e2) { console.error(e2); }
-            fail(__("Printing stopped"), __("Printing stopped at {0}: {1} Fix the printer and try again (or use Print / Resume on Label Print Job {2}) to continue with what's left.", [row.serial_no, message, job.name]));
+            result.failed += chunk.length;
+            for (const row of chunk) {
+                try {
+                    await frappe.call({method:"label_printing.print_api.mark_failed", args:{job:job.name, serial_no:row.serial_no, row_name:row.name, error_message:message}});
+                } catch (e2) { console.error(e2); }
+            }
+            fail(__("Printing stopped"), __("Printing stopped at {0}: {1} Fix the printer and try again (or use Print / Resume on Label Print Job {2}) to continue with what's left.", [names, message, job.name]));
             break;
         }
     }
@@ -200,13 +212,32 @@ label_printing.execute_jobs_pdf = async function(job_names, frm=null, opts={}) {
     }
     if (!pending.length) { frappe.msgprint(__("There are no pending labels.")); return result; }
 
+    // Sheets: let the operator start at a later position to use up a partly used sheet.
+    let start = 1;
+    const media = await frappe.call({method:"label_printing.print_api.get_job_media", args:{job:job_names[0]}}).then(r=>r.message, () => null);
+    if (media && media.kind === "sheet" && media.per_page > 1) {
+        start = await new Promise(resolve => {
+            let done = false;
+            const d = new frappe.ui.Dialog({
+                title: __("Sheet of {0} labels ({1} across, {2} down)", [media.per_page, media.cols, media.rows]),
+                fields: [{fieldname:"start", fieldtype:"Int", label:__("Start at label position"), default:1, reqd:1,
+                    description:__("1 is the top-left label; positions count across, then down. Use a higher number to continue a partly used sheet.")}],
+                primary_action_label: __("Create PDF"),
+                primary_action(values) { done = true; d.hide(); resolve(Math.min(media.per_page, Math.max(1, cint(values.start) || 1))); },
+            });
+            d.onhide = () => { if (!done) resolve(null); };
+            d.show();
+        });
+        if (start === null) return result;
+    }
+
     let url;
     try {
         const arg = job_names.length === 1 ? job_names[0] : JSON.stringify(job_names);
         const res = await fetch("/api/method/label_printing.print_api.get_job_pdf", {
             method: "POST", credentials: "same-origin",
             headers: {"X-Frappe-CSRF-Token": frappe.csrf_token || "", "Content-Type": "application/x-www-form-urlencoded"},
-            body: "job=" + encodeURIComponent(arg),
+            body: "job=" + encodeURIComponent(arg) + "&start=" + start,
         });
         const type = res.headers.get("Content-Type") || "";
         if (!res.ok || !type.includes("pdf")) {
@@ -229,9 +260,9 @@ label_printing.execute_jobs_pdf = async function(job_names, frm=null, opts={}) {
         let answered = false;
         const d = new frappe.ui.Dialog({
             title: __("Print labels as PDF"),
-            fields: [{fieldtype:"HTML", fieldname:"body", options:`<p>${__("{0} label(s) are ready, one per page at the exact label size.", [pending.length])}</p>
+            fields: [{fieldtype:"HTML", fieldname:"body", options:`<p>${media && media.kind === "sheet" ? __("{0} label(s) are ready, laid out on sheets.", [pending.length]) : __("{0} label(s) are ready at the exact label size.", [pending.length])}</p>
                 <p><a class="btn btn-default btn-sm" href="${url}" target="_blank" rel="noopener">${__("Open PDF")}</a></p>
-                <p class="text-muted">${__("In the print dialog choose the label paper size and 100% / Actual size (no scaling). Once it has printed, mark the labels as printed.")}</p>`}],
+                <p class="text-muted">${__("In the print dialog choose the matching paper size and 100% / Actual size (no scaling, no 'fit to page'). Once it has printed, mark the labels as printed.")}</p>`}],
             primary_action_label: __("Mark as Printed"),
             primary_action() { answered = true; d.hide(); resolve(true); },
             secondary_action_label: __("Not Printed"),
@@ -337,7 +368,7 @@ label_printing.print_document_label = async function(frm, template) {
         title: template.print_button_label || template.name,
         fields: [
             {fieldname:"copies", fieldtype:"Int", label:__("Number of Labels"), default:default_copies, reqd:1, description:__("e.g. one per carton / pallet")},
-            {fieldname:"output", fieldtype:"Select", label:__("Print to"), options:[{value:"zebra", label:__("Zebra printer (Zebra Browser Print)")}, {value:"pdf", label:__("PDF (any normal printer)")}], default:"zebra", reqd:1},
+            {fieldname:"output", fieldtype:"Select", label:__("Print to"), options:[{value:"zebra", label:__("Label printer")}, {value:"pdf", label:__("PDF (any normal printer)")}], default:(template.page_format && template.page_format !== "Roll") ? "pdf" : "zebra", reqd:1},
             {fieldname:"reprint", fieldtype:"Check", label:__("This is a reprint (damaged label)")},
             {fieldname:"reprint_reason", fieldtype:"Data", label:__("Reprint Reason"), depends_on:"eval:doc.reprint", mandatory_depends_on:"eval:doc.reprint"},
         ],

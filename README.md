@@ -111,6 +111,15 @@ Rows that do not fit the box are replaced by a "+ N more" line.
 
 **Label Printer Rule** chooses the printer for a new print by user, warehouse, document type and/or template (lowest priority number first; blank means any). With no matching rule the template's own printer is used. Reprints go back to the original printer.
 
+## Multi-column rolls and sheets
+
+Set these under **Physical Label / Media** on the template (or pick a preset with **Use a Stock Size**):
+
+- **Multi-column roll** - Media = Roll, **Labels Across** = 2, 3, ... and **Gap Between Columns**. Label Width is one label; the designer still shows one label. When printing, each physical row (N labels side by side) is sent to the printer as one format, a short last row leaves the rest blank, and the whole row must fit the printer's maximum print width. Works for Zebra (ZPL), TSC (TSPL), network printing and PDF.
+- **A4 / Letter / custom sheet** - Media = A4 Sheet (etc.), **Labels Across**, **Rows per Sheet**, the sheet's left and top margins and the gaps. Sheets print as **PDF only**; when printing you can choose the **start position** to use up a partly used sheet. In the print dialog use 100% / Actual size with no "fit to page".
+
+Sheet margins differ between brands, so the presets are starting points: print one page on plain paper, hold it against a label sheet, and adjust the margins and gaps.
+
 ## Printers and languages
 
 | Printer | Printer Language | Connection |

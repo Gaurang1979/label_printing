@@ -235,7 +235,7 @@ def get_print_buttons(doctype):
     return frappe.db.get_all(
         "Label Template",
         filters={"source_doctype": doctype, "status": "Active"},
-        fields=["name", "print_button_label", "source_child_doctype", "source_child_table", "printer", "quantity_rule", "quantity_field", "auto_print_on_submit", "print_condition"],
+        fields=["name", "print_button_label", "source_child_doctype", "source_child_table", "printer", "quantity_rule", "quantity_field", "auto_print_on_submit", "print_condition", "page_format", "number_of_ups"],
         order_by="template_name asc",
     )
 

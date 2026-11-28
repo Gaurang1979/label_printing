@@ -181,13 +181,21 @@ def render_job_pdf(template, source, rows, all_rows=None):
     return render_jobs_pdf([(template, source, rows, all_rows or rows)])
 
 
-def render_jobs_pdf(batches):
+def render_jobs_pdf(batches, start=1):
     """batches: [(template, source, rows_to_print, all_rows_of_the_job)].
-    One PDF page per label. The page size is the first template's label
-    size (a batch is printed with one template)."""
+
+    Labels are laid out by the first template's media settings (a batch is
+    printed with one template):
+      roll   -- one PDF page per row of the roll (1 label, or N across);
+      sheet  -- cols x rows labels per A4 / Letter / custom page, with the
+                sheet margins and gaps. `start` (1-based) leaves the first
+                positions empty, to use up a partly used sheet.
+    """
     from frappe.utils.pdf import get_pdf
 
-    pages = []
+    from .layout import media_layout
+
+    labels = []
     for template, source, rows, all_rows in batches:
         all_rows = list(all_rows or rows)
         for row in rows:
@@ -198,21 +206,34 @@ def render_jobs_pdf(batches):
                     None,
                 )
             label_no = all_rows.index(row) + 1 if row in all_rows else 1
-            pages.append(render_label_html(template, source, child_row, row.serial_no, label_no, len(all_rows)))
+            labels.append(render_label_html(template, source, child_row, row.serial_no, label_no, len(all_rows)))
 
-    template = batches[0][0]
-    width, height = flt(template.label_width_mm), flt(template.label_height_mm)
+    media = media_layout(batches[0][0])
+    per_page = media.cols * media.rows
+    skip = min(max(0, int(start or 1) - 1), per_page - 1) if media.kind == 'sheet' else 0
+    slots = [None] * skip + labels
+    pages = []
+    for first in range(0, len(slots), per_page):
+        cells = []
+        for position, label in enumerate(slots[first:first + per_page]):
+            if label is None:
+                continue
+            left = media.margin_left + (position % media.cols) * (media.w + media.hgap)
+            top = media.margin_top + (position // media.cols) * (media.h + media.vgap)
+            cells.append(f'<div style="position:absolute;left:{left:.3f}mm;top:{top:.3f}mm;width:{media.w}mm;height:{media.h}mm;overflow:hidden">{label}</div>')
+        pages.append(f'<div class="lp-page" style="position:relative;width:{media.page_w:.3f}mm;height:{media.page_h:.3f}mm;overflow:hidden">{"".join(cells)}</div>')
+
     html = f'''<html><head><meta charset="utf-8"><style>
-        @page {{ size: {width}mm {height}mm; margin: 0; }}
+        @page {{ size: {media.page_w}mm {media.page_h}mm; margin: 0; }}
         * {{ margin: 0; padding: 0; }}
-        .lp-label {{ page-break-after: always; }}
-        .lp-label:last-child {{ page-break-after: auto; }}
+        .lp-page {{ page-break-after: always; page-break-inside: avoid; }}
+        .lp-page:last-child {{ page-break-after: auto; }}
     </style></head><body>{"".join(pages)}</body></html>'''
     # wkhtmltopdf ignores CSS @page size and Frappe defaults to A4 with 15mm
-    # side margins, so the label size has to be passed as explicit options.
+    # side margins, so the page size has to be passed as explicit options.
     return get_pdf(html, options={
         'page-size': 'Custom',
-        'page-width': f'{width}mm',
-        'page-height': f'{height}mm',
+        'page-width': f'{media.page_w:.3f}mm',
+        'page-height': f'{media.page_h:.3f}mm',
         'margin-top': '0mm', 'margin-bottom': '0mm', 'margin-left': '0mm', 'margin-right': '0mm',
     })
