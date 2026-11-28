@@ -1,0 +1,100 @@
+{
+ "doctype": "DocType",
+ "name": "Label Template Version",
+ "module": "Label Printing",
+ "custom": 1,
+ "autoname": "hash",
+ "title_field": "template",
+ "field_order": [
+  "template",
+  "version",
+  "status",
+  "column_1",
+  "saved_by",
+  "saved_on",
+  "note",
+  "section_snapshot",
+  "snapshot"
+ ],
+ "fields": [
+  {
+   "fieldname": "template",
+   "label": "Template",
+   "fieldtype": "Link",
+   "options": "Label Template",
+   "reqd": 1,
+   "in_list_view": 1,
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "version",
+   "label": "Version",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "status",
+   "label": "Template Status",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "saved_by",
+   "label": "Saved By",
+   "fieldtype": "Link",
+   "options": "User",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "saved_on",
+   "label": "Saved On",
+   "fieldtype": "Datetime",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "note",
+   "label": "Note",
+   "fieldtype": "Data",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_snapshot",
+   "label": "Layout Snapshot",
+   "fieldtype": "Section Break",
+   "collapsible": 1
+  },
+  {
+   "fieldname": "snapshot",
+   "label": "Snapshot",
+   "fieldtype": "Long Text",
+   "read_only": 1
+  }
+ ],
+ "permissions": [
+  {
+   "role": "Label Printing User",
+   "read": 1
+  },
+  {
+   "role": "Label Printing Manager",
+   "read": 1
+  },
+  {
+   "role": "Label Printing Administrator",
+   "read": 1
+  },
+  {
+   "role": "System Manager",
+   "read": 1
+  }
+ ]
+}

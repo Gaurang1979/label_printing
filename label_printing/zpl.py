@@ -10,10 +10,37 @@ def mm_to_dots(mm, dpi=203):
     return round(float(mm or 0) * float(dpi) / 25.4)
 
 
-def text(x, y, value, height=28, font="0", rotation="0", alignment="Left", dpi=203):
-    rotation = {"N":"N","0":"N","R":"R","90":"R","I":"I","180":"I","B":"B","270":"B"}.get(str(rotation), "N")
-    h=max(8,int(height));w=h
-    return f"^FO{mm_to_dots(x,dpi)},{mm_to_dots(y,dpi)}^A{font}{rotation},{h},{w}^FD{esc(value)}^FS"
+ROTATION = {"N":"N","0":"N","R":"R","90":"R","I":"I","180":"I","B":"B","270":"B"}
+
+
+def text(x, y, value, height=28, font="0", rotation="0", alignment="Left", dpi=203,
+         width_mm=0, box_height_mm=0, wrap=False, max_lines=1, inverse=False):
+    """One text object. `height` is the font height in dots at 203 dpi and is
+    scaled to the printer's dpi, so the same template prints the same
+    physical size on a 203 and a 300 dpi printer.
+
+    A field block (^FB) is used when the text wraps or is centred / right
+    aligned inside its box -- plain ^FD has no notion of a box, which is
+    why alignment used to be ignored."""
+    r = ROTATION.get(str(rotation), "N")
+    h = max(8, round(int(height) * float(dpi) / 203))
+    origin = f"^FO{mm_to_dots(x,dpi)},{mm_to_dots(y,dpi)}"
+    out = ""
+    if inverse and width_mm:
+        box_w, box_h = mm_to_dots(width_mm, dpi), max(h, mm_to_dots(box_height_mm, dpi))
+        out += f"{origin}^GB{box_w},{box_h},{min(box_w, box_h)}^FS"
+    value = esc(value)
+    justify = {"Left": "L", "Center": "C", "Right": "R"}.get(alignment or "Left", "L")
+    if (wrap or justify != "L") and width_mm:
+        # inside ^FB: \& is a line break and \\ a literal backslash
+        value = value.replace("\\", "\\\\").replace("\n", "\\&")
+        if justify != "L":
+            value += "\\&"  # without a trailing break the last line is not justified
+        block = f"^FB{mm_to_dots(width_mm,dpi)},{max(1,int(max_lines or 1))},0,{justify},0"
+    else:
+        value = value.replace("\n", " ")
+        block = ""
+    return out + f"{origin}^A{font}{r},{h},{h}{block}{'^FR' if inverse else ''}^FD{value}^FS"
 
 
 def datamatrix(x,y,value,width=10,rotation="0",scale=5,dpi=203):
@@ -23,7 +50,7 @@ def datamatrix(x,y,value,width=10,rotation="0",scale=5,dpi=203):
 
 def qr(x,y,value,width=10,rotation="0",magnification=4,dpi=203):
     rotation={"N":"N","0":"N","R":"R","90":"R","I":"I","180":"I","B":"B","270":"B"}.get(str(rotation),"N")
-    return f"^FO{mm_to_dots(x,dpi)},{mm_to_dots(y,dpi)}^BQN,{rotation},{max(1,int(magnification))}^FDLA,{esc(value)}^FS"
+    return f"^FO{mm_to_dots(x,dpi)},{mm_to_dots(y,dpi)}^BQN,2,{min(10,max(1,int(magnification)))}^FDLA,{esc(value)}^FS"
 
 
 def barcode(x,y,value,barcode_type="Code 128",height=12,rotation="0",show_text=True,dpi=203):
@@ -39,10 +66,31 @@ def barcode(x,y,value,barcode_type="Code 128",height=12,rotation="0",show_text=T
       "UPC-E":f"^B9{r},{h},{'Y' if show_text else 'N'},N",
       "Codabar":f"^BK{r},N,{h},{'Y' if show_text else 'N'},N",
       "GS1-128":f"^BC{r},{h},{'Y' if show_text else 'N'},N,N",
-      "GS1 DataBar":f"^BR{r},{h},{'Y' if show_text else 'N'},N,N"
+      "ITF":f"^B2{r},{h},{'Y' if show_text else 'N'},N,N",
+      "GS1 DataBar":f"^BR{r},1,2,2,{h}"
     }
     command=commands.get(barcode_type,commands["Code 128"])
     return f"^FO{mm_to_dots(x,dpi)},{mm_to_dots(y,dpi)}{command}^FD{esc(value)}^FS"
+
+
+def gs1_128(x, y, value, height=12, rotation="0", show_text=True, dpi=203):
+    """GS1-128. `value` is the element string with bracketed AIs; in ^BC
+    mode D (UCC/EAN) the printer inserts the FNC1 characters itself and
+    prints the brackets in the human-readable line."""
+    r = ROTATION.get(str(rotation), "N")
+    h = max(20, mm_to_dots(height, dpi))
+    return f"^FO{mm_to_dots(x,dpi)},{mm_to_dots(y,dpi)}^BC{r},{h},{'Y' if show_text else 'N'},N,N,D^FD{esc(value)}^FS"
+
+
+def gs1_datamatrix(x, y, parts, rotation="0", scale=5, dpi=203):
+    """GS1 DataMatrix: FNC1 is sent as the escape sequence _1 (the escape
+    character is set to '_' in ^BX), at the start and after every
+    variable-length element that is not the last."""
+    from .gs1 import element_string
+
+    r = ROTATION.get(str(rotation), "N")
+    data = element_string([(ai, esc(value).replace("_", "__")) for ai, value in parts], "_1")
+    return f"^FO{mm_to_dots(x,dpi)},{mm_to_dots(y,dpi)}^BX{r},{max(1,int(scale))},200,,,,_^FD{data}^FS"
 
 
 def pdf417(x,y,value,width=10,height=18,rotation="0",dpi=203):
@@ -72,12 +120,14 @@ def label_start(width_mm,height_mm,dpi=203,printer=None):
     commands=["^XA",f"^PW{mm_to_dots(width_mm,dpi)}",f"^LL{mm_to_dots(height_mm,dpi)}"]
     if printer:
         commands.append(f"^LH{int(printer.label_home_x or 0)},{int(printer.label_home_y or 0)}")
-        if printer.darkness is not None: commands.append(f"^MD{int(printer.darkness)}")
+        # ~SD sets absolute darkness (00-30). ^MD, used here before, is a
+        # RELATIVE adjustment added on top of the printer's own setting.
+        if printer.darkness is not None: commands.append(f"~SD{min(30,max(0,int(printer.darkness))):02d}")
         if printer.print_speed: commands.append(f"^PR{int(printer.print_speed)}")
-        if printer.tear_offset: commands.append(f"~TA{int(printer.tear_offset)}")
+        if printer.tear_offset: commands.append("~TA{}{:03d}".format("-" if int(printer.tear_offset)<0 else "", min(120,abs(int(printer.tear_offset)))))
         if printer.horizontal_offset: commands.append(f"^LS{int(printer.horizontal_offset)}")
         if printer.vertical_offset: commands.append(f"^LT{int(printer.vertical_offset)}")
-        if printer.codepage: commands.append(f"^CI{esc(printer.codepage)}")
+        if printer.codepage not in (None, ""): commands.append(f"^CI{esc(printer.codepage)}")
     return "".join(commands)
 
 

@@ -39,21 +39,91 @@ The physical label width and height are deliberately entered by the user because
 
 ## Label Designer
 
-Open **Label Template → Design → Open Designer**.
+Open **Label Template → Label Designer**. The canvas is a true preview: pick a real document in **Preview with a document...** and every object shows that document's values, with real barcodes.
 
-The designer provides a clean two-column workspace with:
+- **Content** is text mixed with fields: `Qty: {qty} {uom}`. Use **Insert Field** (searchable) instead of typing names.
+- **Linked documents**: open a Link field in the picker (›) to use its fields, e.g. `{customer.tax_id}`, `{item_code.barcode}` (up to 3 links deep).
+- **Formats**: `{posting_date|date:dd-MM-yyyy}`, `{qty|number:0}`, `{grand_total|currency}`, `{item_name|upper}`, `{address_display|line:1}`, `{x|trim:20}`; filters can be chained.
+- **Label values**: `{label_no}`, `{label_count}` (e.g. `Carton {label_no} of {label_count}`), `{label_id}`, `{today}`, `{now}`, `{user}`.
+- **Text**: height in mm, alignment, wrap onto several lines with a line limit, shrink to fit, white on black. HTML in address fields is cleaned automatically.
+- **Do not print when empty** on any text or code object.
+- **Layout**: shift-click to select several, drag together, align / space evenly, arrow keys nudge (0.5 mm; Shift 5 mm; Alt 0.1 mm), snap guides to other objects and the label centre, Ctrl+D duplicates, bring to front / send to back, lock.
+- **Images**: upload a logo from the object's properties.
+- **Printer Code** shows the exact ZPL / TSPL; **Test Print** prints the current design (saved or not) with the sample document, without creating a Print Job.
 
-- live label preview
-- ERPNext parent field selection
-- ERPNext child/item field selection
-- Text, DataMatrix, QR Code, Image, Line and Rectangle
-- X/Y/width/height in mm
-- rotation and font size
-- layer order
-- immediate preview while editing
-- layout validation
+Templates made before Content existed keep working unchanged.
 
-For Purchase Receipt, select `Purchase Receipt` and child table `items`. The designer then exposes fields from the Purchase Receipt and Purchase Receipt Item DocTypes.
+## Label quantity, batch printing and auto-print
+
+**Label Quantity** on the template decides how many labels a document produces:
+
+| Rule | Result |
+|---|---|
+| Automatic | One per serial number when the row has serials, otherwise one per row; one per document for a document-level label |
+| One per Document | Always one |
+| One per Row | One per child row, even when the row has serial numbers |
+| One per Unit of Quantity | Serial numbers when present, otherwise the row quantity rounded up |
+| From a Field | The number in **Quantity Field** on the row or document (e.g. number of packages) |
+
+On the **Print Label** page rows without serial numbers show an editable number of labels, pre-filled from the rule.
+
+**Batch printing**: in any list view whose DocType has an Active template, tick documents and choose **Actions → Print Labels**. Each document prints what its rule yields; labels already printed are skipped unless you tick *Print again*. PDF output is one file for the whole batch.
+
+**Print Automatically on Submit** (template): a network printer is printed by the server from any device; a Zebra Browser Print printer prints from the browser of the user who submits (the document's form must have been opened once in that browser session for the template to be known).
+
+## Starter templates and stock sizes
+
+**Label Template list → New from Starter** (also on the home page) creates a Draft template from: shipping label, serial number label, item label, batch label with expiry, or pallet label. Fields that do not exist on your site are left out and listed. **Use a Stock Size** on the template sets common label sizes.
+
+## GS1 barcodes and SSCC
+
+- **GS1-128**: a Barcode object with type GS1-128. **GS1 DataMatrix**: a DataMatrix object with *GS1 DataMatrix* ticked.
+- Write the content with the application identifiers in brackets: `(01){barcode}(10){batch_no}(17){expiry_date}`.
+- Before printing, the value is checked: a GTIN of 8/12/13 digits is padded to 14 and its check digit verified, dates are converted to YYMMDD, fixed-length identifiers are length-checked. An invalid value is shown in red in the designer and **stops that label** instead of printing a bad barcode.
+- **SSCC**: set your GS1 Company Prefix in **Label Printing Settings**, then use `(00){sscc}`. Each label gets the next SSCC once; reprinting the same label reuses it (see **Label SSCC**). Previews never consume a number.
+- PDF output: GS1-128 works (put variable-length identifiers last); GS1 DataMatrix is thermal-only. TSPL GS1 output is basic and should be verified with a scanner.
+
+## Conditions
+
+- **Print only when** on any object, and **Use This Template Only When** on a template (so two templates can serve different cases of one DocType).
+- Syntax: `is_return` (has a value), `!batch_no` (empty), `company = Acme Ltd`, `!=`, `>`, `<`, `>=`, `<=`, `shipping_rule in Air, Express`, `not in`, `item_name contains FRAGILE`, linked fields (`customer.territory = Export`), several joined with `and`.
+- A condition that cannot be understood counts as true, so a typo never silently removes something.
+
+## Item tables
+
+The **Item Table** object lists the rows of a child table (e.g. a packing list on a shipping label). Columns are one per line: `Heading | Content | Width mm | Align`, for example:
+
+```
+Item | {item_code} | 30
+Description | {item_name} |
+Qty | {qty|number:0} | 14 | Right
+```
+
+Rows that do not fit the box are replaced by a "+ N more" line.
+
+## Approval and versions
+
+- Statuses: **Draft → Pending Approval → Active** (and Archived). Only a **Label Printing Administrator** or System Manager can make a template Active, or change the layout of one that is already Active.
+- Every saved layout change is kept (**Version History** on the template) and any version can be restored.
+- A Print Job renders with the template version it was created with, so resuming or reprinting never silently uses a newer layout.
+
+## Printer rules
+
+**Label Printer Rule** chooses the printer for a new print by user, warehouse, document type and/or template (lowest priority number first; blank means any). With no matching rule the template's own printer is used. Reprints go back to the original printer.
+
+## Printers and languages
+
+| Printer | Printer Language | Connection |
+|---|---|---|
+| Zebra | ZPL | Zebra Browser Print (USB / network from the workstation) or Network - Direct from Server |
+| TSC | TSPL | Network - Direct from Server |
+| Honeywell | ZPL, with the printer set to ZPL emulation (ZSim) | Network - Direct from Server |
+
+**Network - Direct from Server** sends labels from the ERPNext server straight to the printer's IP address and port (9100 by default); nothing is installed on the workstation. The server must be able to reach the printer: a cloud-hosted site cannot see a printer on an office network without a VPN or port forward.
+
+TSPL output does not print images yet. Native Honeywell languages (Fingerprint / DP, IPL) are not implemented.
+
+Barcode previews are drawn in the browser by the bundled open-source library bwip-js 4.5.1 (MIT, `public/js/lib`); no label data is sent to any outside service.
 
 ## Print buttons on any DocType
 
@@ -62,9 +132,9 @@ To add labels to a new DocType (e.g. Delivery Note for shipping labels), no code
 1. Create a **Label Template**, set **Parent ERPNext DocType**, optionally a **Label Data / Child DocType** (leave blank for a document-level label), design it, set a **Print Button Label** (e.g. "Print Shipping Label"), and set Status to Active.
 2. Open that DocType's form — the button appears automatically under a **Labels** group.
 
-Row/serial templates also add a small **Print** button inside the relevant grid row, and a document-level template asks how many labels to print (useful for multi-carton shipments, printing `{doc name}-1`, `{doc name}-2`, ... as separate label identities).
+A row/serial template opens the Print Label tool for that document, and a document-level template asks how many labels to print (useful for multi-carton shipments, printing `{doc name}-1`, `{doc name}-2`, ... as separate label identities).
 
-A **Reprint / Damaged Label** button appears next to the Print buttons on any DocType that has an active template, and always on **Serial No**. It looks up exactly which template, version and printer produced the original label and reprints it against a required reason, recorded in **Label Print Log**.
+Reprints are done from the same dialog (tick **This is a reprint** and give a reason) or from the **Print Label** tool's *Print by Serial Number* tab, and are recorded in **Label Print Log**.
 
 ## Installation / update
 
@@ -73,12 +143,38 @@ cd ~/frappe-bench/apps/label_printing
 git pull origin main
 
 cd ~/frappe-bench
+bench setup requirements          # installs python-barcode / qrcode (needed for PDF output)
 bench --site erp.sundaramtech.com migrate
 bench --site erp.sundaramtech.com clear-cache
-bench build
+bench build --app label_printing
 bench restart
 ```
 
-## Browser Print
+After updating, hard-refresh the browser (Ctrl+Shift+R) so the new JavaScript is loaded.
 
-Zebra Browser Print must be installed and running on the workstation that has access to the Zebra printer. The ERPNext server does not need direct USB access to the printer.
+## Home page
+
+**Label Printing** on the Apps screen / app switcher opens the home page (`/desk/label-printing-home`): Zebra Browser Print status for this workstation, labels printed today, pending labels, unfinished jobs with a **Resume** button, a 14-day chart, recent jobs and shortcuts to Print Labels, Templates, Printers and the Print Log.
+
+## Printing: Zebra or PDF
+
+Every print action offers two outputs:
+
+- **Zebra printer (Zebra Browser Print)** - ZPL is sent from the browser to the Zebra Browser Print application on the workstation.
+- **PDF (any normal printer)** - one page per label at the exact label size. DataMatrix, PDF417 and Aztec objects are Zebra-only.
+
+### Zebra Browser Print checklist
+
+Zebra Browser Print must be installed and running on the workstation that has access to the Zebra printer. The ERPNext server does not need access to the printer. The app talks to the Browser Print service directly (`http://127.0.0.1:9100` / `https://127.0.0.1:9101`); Zebra's JavaScript SDK is not required.
+
+1. Install and start **Zebra Browser Print** on the workstation and add the printer in it.
+2. Because the ERP site is served over https: open `https://127.0.0.1:9101/ssl_support` once in the browser and accept the certificate. If the browser asks whether the site may access devices on the local network, allow it.
+3. Open **Manage Printer -> Diagnostics -> Discover Printers** and choose the printer (this saves its exact Browser Print name), then **Diagnostics -> Test Print**. A test label proves the whole chain independent of any template.
+4. The **Print Label** page shows whether Browser Print is reachable next to the *Print to* selector.
+
+## Shipping labels from Delivery Note
+
+1. Create a **Label Template**: Parent ERPNext DocType = `Delivery Note`, leave **Label Data / Child DocType** blank (one label per document), set the label size, **Print Button Label** = `Print Shipping Label`, design it, set Status = **Active**.
+2. Open any saved Delivery Note: **Labels -> Print Shipping Label**. Enter the number of labels (cartons) and choose Zebra or PDF.
+
+The same works for any DocType. A template with a child DocType (per item / per serial) opens the Print Label tool with the document already selected.

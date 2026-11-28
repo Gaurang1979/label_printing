@@ -9,11 +9,25 @@ frappe.ui.form.on('Label Template', {
     },
     refresh(frm) {
         label_printing.setup_designer_tab(frm);
+        frm.add_custom_button(__('Use a Stock Size'), () => label_printing.pick_stock_size(frm));
+        if (frm.is_new()) frm.add_custom_button(__('Start from a Starter'), () => label_printing.new_from_starter());
+        if (!frm.is_new()) {
+            frm.add_custom_button(__('Version History'), () => label_printing.show_versions(frm));
+            const approver = frappe.user.has_role('Label Printing Administrator') || frappe.user.has_role('System Manager');
+            const set_status = status => frm.set_value('status', status).then(() => frm.save());
+            if (frm.doc.status === 'Draft') frm.add_custom_button(__('Submit for Approval'), () => set_status('Pending Approval'));
+            if (approver && ['Draft', 'Pending Approval'].includes(frm.doc.status)) {
+                frm.add_custom_button(__('Approve and Activate'), () => set_status('Active')).removeClass('btn-default').addClass('btn-primary');
+            }
+            const color = {Active: 'green', Draft: 'orange', 'Pending Approval': 'blue', Archived: 'gray'}[frm.doc.status] || 'gray';
+            frm.page.set_indicator(__(frm.doc.status) + ' · v' + (frm.doc.version || 1), color);
+        }
         if (!frm.is_new()) {
             frm.add_custom_button(__('Validate Layout'), () => label_printing.validate_layout(frm), __('Design'));
         }
     },
     source_doctype(frm) {
+        label_printing.refresh_designer_if_ready(frm);
         frm.set_value('source_child_doctype', '');
         frm.set_value('source_child_table', '');
         if (!frm.doc.source_doctype) return;
@@ -44,6 +58,7 @@ frappe.ui.form.on('Label Template', {
         });
     },
     printer(frm) { label_printing.validate_printer_width(frm); },
+    media_type(frm) { label_printing.refresh_designer_if_ready(frm); },
     label_width_mm(frm) { label_printing.validate_printer_width(frm); label_printing.refresh_designer_if_ready(frm); },
     label_height_mm(frm) { label_printing.validate_printer_width(frm); label_printing.refresh_designer_if_ready(frm); }
 });
@@ -69,11 +84,17 @@ label_printing.setup_designer_tab = function(frm) {
         frm.__lp_designer_handle = label_printing.mount_designer(field.$wrapper, {
             ns: 'label_printing_designer_embed',
             get_doc: () => frm.doc,
-            get_fields: () => new Promise(resolve => frappe.call({
-                method: 'label_printing.api.get_doctype_fields',
-                args: {doctype: frm.doc.source_child_doctype},
-                callback: r => resolve(r.message || []),
-            })),
+            // The document's own fields plus (for per-row labels) its child
+            // table's fields. This used to load ONLY the child DocType, so a
+            // document-level template (no child DocType -- e.g. a Delivery
+            // Note shipping label) had an empty field list.
+            get_fields: async () => {
+                const load = doctype => doctype ? frappe.call({method: 'label_printing.api.get_doctype_fields', args: {doctype}}).then(r => (r.message || []).map(f => Object.assign({group: doctype}, f)), () => []) : Promise.resolve([]);
+                const [child, parent] = await Promise.all([load(frm.doc.source_child_doctype), load(frm.doc.source_doctype)]);
+                // A field of the same name on both resolves to the row's value when printing, so list it once, under the child.
+                const seen = new Set(child.map(f => f.value));
+                return child.concat([{value: 'name', fieldname: 'name', label: __('ID'), group: frm.doc.source_doctype}], parent).filter((f, i) => i < child.length || !seen.has(f.value));
+            },
             new_row: (values) => frm.add_child('objects', values),
             on_dirty: () => { frm.dirty(); frm.refresh_field('objects'); },
         });
@@ -109,7 +130,56 @@ label_printing.validate_layout = function(frm) {
     (frm.doc.objects||[]).forEach((o,i)=>{
         if(flt(o.x_mm)<0||flt(o.y_mm)<0) errors.push(__('Object {0}: X/Y cannot be negative.',[i+1]));
         if(flt(o.x_mm)+flt(o.width_mm)>w||flt(o.y_mm)+flt(o.height_mm)>h) errors.push(__('Object {0}: outside label bounds.',[i+1]));
-        if(['Text','Barcode','DataMatrix','QR Code','PDF417','Aztec'].includes(o.object_type)&&!o.fieldname&&!o.fixed_text) errors.push(__('Object {0}: map an ERPNext field or enter a fixed value.',[i+1]));
+        if(['Text','Barcode','DataMatrix','QR Code','PDF417','Aztec'].includes(o.object_type)&&!o.content&&!o.fieldname&&!o.fixed_text) errors.push(__('Object {0}: map an ERPNext field or enter a fixed value.',[i+1]));
     });
     frappe.msgprint({title:errors.length?__('Layout Warnings'):__('Layout Valid'),indicator:errors.length?'orange':'green',message:errors.length?errors.join('<br>'):__('No obvious layout errors were found.')});
+};
+
+// Common label stock sizes -> Label Width / Height.
+label_printing.pick_stock_size = async function(frm) {
+    const data = await frappe.call({method: 'label_printing.starters.get_starters'}).then(r => r.message);
+    const sizes = (data && data.stock_sizes) || [];
+    const d = new frappe.ui.Dialog({
+        title: __('Label stock size'),
+        fields: [{fieldname: 'size', fieldtype: 'Select', label: __('Size'), reqd: 1, options: sizes.map((s, i) => ({value: String(i), label: s.label})), default: '0',
+            description: __('Sets Label Width and Label Height. Objects keep their positions; check nothing falls outside the new size.')}],
+        primary_action_label: __('Apply'),
+        async primary_action(values) {
+            const size = sizes[cint(values.size)];
+            d.hide();
+            await frm.set_value('label_width_mm', size.width);
+            await frm.set_value('label_height_mm', size.height);
+            const outside = (frm.doc.objects || []).filter(o => flt(o.x_mm) + flt(o.width_mm) > size.width || flt(o.y_mm) + flt(o.height_mm) > size.height).length;
+            if (outside) frappe.msgprint(__('{0} object(s) now extend beyond the label. Move or resize them in the designer.', [outside]));
+        },
+    });
+    d.show();
+};
+
+// Version history: every saved layout change is kept; any version can be
+// restored (it becomes a new version).
+label_printing.show_versions = async function(frm) {
+    const rows = await frappe.call({method: 'label_printing.governance.get_versions', args: {template: frm.doc.name}}).then(r => r.message || []);
+    const d = new frappe.ui.Dialog({title: __('Version history - {0}', [frm.doc.name]), fields: [{fieldtype: 'HTML', fieldname: 'body'}]});
+    const $b = d.fields_dict.body.$wrapper;
+    if (!rows.length) $b.html(`<p class="text-muted">${__('No versions stored yet. A version is kept each time the layout is saved.')}</p>`);
+    rows.forEach((row, index) => {
+        const $row = $(`<div style="display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--border-color)">
+            <b style="min-width:42px">v${cint(row.version)}</b>
+            <div style="flex:1"><div>${frappe.utils.escape_html(row.status || '')}${index === 0 ? ' · ' + __('current') : ''}</div>
+            <div class="text-muted" style="font-size:12px">${frappe.utils.escape_html(row.saved_by || '')} · ${frappe.datetime.str_to_user(row.saved_on)}</div></div>
+            ${index === 0 ? '' : `<button type="button" class="btn btn-xs btn-default">${__('Restore')}</button>`}</div>`);
+        $row.find('button').on('click', () => {
+            if (frm.is_dirty()) return frappe.msgprint(__('Save or discard your changes first.'));
+            frappe.confirm(__('Restore the layout of version {0}? It is saved as a new version.', [cint(row.version)]), async () => {
+                const out = await frappe.call({method: 'label_printing.governance.restore_version', args: {template: frm.doc.name, version_name: row.name}}).then(r => r.message);
+                d.hide();
+                await frm.reload_doc();
+                if (frm.__lp_designer_handle) frm.__lp_designer_handle.refresh();
+                frappe.show_alert({message: __('Restored as version {0} ({1})', [out.version, __(out.status)]), indicator: 'green'});
+            });
+        });
+        $b.append($row);
+    });
+    d.show();
 };

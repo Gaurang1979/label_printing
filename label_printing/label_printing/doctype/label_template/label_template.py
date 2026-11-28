@@ -3,6 +3,8 @@ import json
 import frappe
 from frappe.model.document import Document
 
+from label_printing.layout import object_content, object_fields
+
 
 class LabelTemplate(Document):
     def validate(self):
@@ -33,7 +35,7 @@ class LabelTemplate(Document):
             child_meta = frappe.get_meta(table_field.options)
             child_fields = {f.fieldname for f in child_meta.fields if f.fieldname}
 
-        parent_fields = {f.fieldname for f in frappe.get_meta(self.source_doctype).fields if f.fieldname}
+        parent_fields = {f.fieldname for f in frappe.get_meta(self.source_doctype).fields if f.fieldname} | {"name"}
 
         for row in self.objects:
             if row.x_mm < 0 or row.y_mm < 0:
@@ -44,10 +46,11 @@ class LabelTemplate(Document):
                 frappe.throw(f"Object {row.idx} exceeds label width.")
             if row.y_mm + (row.height_mm or 0) > self.label_height_mm:
                 frappe.throw(f"Object {row.idx} exceeds label height.")
-            if row.object_type in ("Text", "DataMatrix", "QR Code") and not row.fieldname and not row.fixed_text:
-                frappe.throw(f"Object {row.idx}: select an ERPNext field or enter fixed text.")
-            if row.fieldname and row.fieldname not in parent_fields and row.fieldname not in child_fields:
-                frappe.throw(f"Object {row.idx}: field '{row.fieldname}' is not available in the selected DocType.")
+            if row.object_type not in ("Line", "Rectangle", "Image", "Table") and not object_content(row):
+                frappe.throw(f"Object {row.idx}: enter some content (text and/or a field).")
+            for fieldname in object_fields(row):
+                if fieldname not in parent_fields and fieldname not in child_fields:
+                    frappe.throw(f"Object {row.idx}: field '{fieldname}' is not available in the selected DocType.")
 
         if self.status == "Active" and self.print_button_label:
             clash = frappe.db.get_all(
@@ -85,7 +88,8 @@ class LabelTemplate(Document):
     def _layout_signature(doc):
         objects = [
             (
-                o.object_type, o.fieldname, o.fixed_text, o.barcode_type,
+                o.object_type, o.get('content'), o.fieldname, o.fixed_text, o.barcode_type,
+                o.get('wrap'), o.get('max_lines'), o.get('shrink_to_fit'), o.get('inverse'), o.get('hide_if_empty'), o.get('show_text'),
                 o.x_mm, o.y_mm, o.width_mm, o.height_mm, o.rotation,
                 o.font_size, o.alignment, o.data_matrix_scale, o.image_url, o.z_index,
             )

@@ -5,7 +5,7 @@
   "custom": 1,
   "autoname": "field:printer_name",
   "title_field": "printer_name",
-  "field_order": ["printer_name","manufacturer","column_identity","printer_model","enabled","section_location","branch","warehouse","column_location_2","is_default_for_location","section_connection","connection_type","browser_print_name","column_connection_2","ip_address","port","section_capability","dpi","maximum_print_width_mm","print_method","column_capability_2","print_speed","darkness","section_calibration","tear_offset","horizontal_offset","column_calibration_2","vertical_offset","label_home_x","column_calibration_3","label_home_y","codepage","section_diagnostics","last_status","column_diagnostics_2","last_status_on"],
+  "field_order": ["printer_name","manufacturer","column_identity","printer_model","enabled","section_location","branch","warehouse","column_location_2","is_default_for_location","section_connection","connection_type","printer_language","browser_print_name","column_connection_2","ip_address","port","section_capability","dpi","maximum_print_width_mm","print_method","column_capability_2","print_speed","darkness","section_calibration","tear_offset","horizontal_offset","column_calibration_2","vertical_offset","label_home_x","column_calibration_3","label_home_y","codepage","section_diagnostics","last_status","column_diagnostics_2","last_status_on"],
   "fields": [
     {"fieldname":"printer_name","label":"Printer Name","fieldtype":"Data","reqd":1,"unique":1,"in_list_view":1},
     {"fieldname":"manufacturer","label":"Manufacturer","fieldtype":"Data","default":"Zebra","in_list_view":1},
@@ -18,7 +18,8 @@
     {"fieldname":"column_location_2","fieldtype":"Column Break"},
     {"fieldname":"is_default_for_location","label":"Default Printer for Location","fieldtype":"Check","default":"1"},
     {"fieldname":"section_connection","label":"Connection","fieldtype":"Section Break"},
-    {"fieldname":"connection_type","label":"Connection Type","fieldtype":"Select","options":"Browser Print - USB\nBrowser Print - Network","default":"Browser Print - USB","reqd":1},
+    {"fieldname":"connection_type","label":"Connection Type","fieldtype":"Select","options":"Browser Print - USB\nBrowser Print - Network\nNetwork - Direct from Server","default":"Browser Print - USB","reqd":1,"description":"Browser Print: sent from the workstation through Zebra Browser Print (Zebra printers). Network - Direct from Server: the ERPNext server sends straight to the printer's IP and port, for any brand; the server must be able to reach the printer."},
+    {"fieldname":"printer_language","label":"Printer Language","fieldtype":"Select","options":"ZPL\nTSPL","default":"ZPL","reqd":1,"description":"ZPL: Zebra, and Honeywell / other printers set to ZPL emulation (ZSim). TSPL: TSC."},
     {"fieldname":"browser_print_name","label":"Browser Print Printer Name","fieldtype":"Data"},
     {"fieldname":"column_connection_2","fieldtype":"Column Break"},
     {"fieldname":"ip_address","label":"IP Address","fieldtype":"Data"},
