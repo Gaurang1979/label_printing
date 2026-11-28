@@ -286,7 +286,16 @@ label_printing.mount_designer = function ($container, opts) {
                 if (parts[i]) parts[i].forEach(p => $box.append(label_printing.element_node(Object.assign({}, p, { x: p.x - flt(o.x_mm), y: p.y - flt(o.y_mm) }), s)));
                 else $box.css({ border: '1px dashed #888', fontSize: '11px', color: '#666' }).text(__('Item table'));
             } else {
-                $box.append(label_printing.element_node(element_for(o, i), s));
+                // A barcode's printed size comes from its data and module size, not
+                // from a box the user drags. Once it is drawn, the object's width /
+                // height are set to that real size, so its frame, the align tools
+                // and the snap guides all work with what actually prints.
+                $box.append(label_printing.element_node(element_for(o, i), s, is_code(o) ? size => {
+                    const w = mm(size.width_mm), h = mm(size.height_mm), two_d = o.object_type !== 'Barcode';
+                    if (Math.abs(flt(o.width_mm) - w) > 0.2) o.width_mm = w;
+                    if (two_d && Math.abs(flt(o.height_mm) - h) > 0.2) o.height_mm = h;
+                    $box.css({ minWidth: 0, minHeight: 0, width: w * s, height: (two_d ? h : box_h(o)) * s });
+                } : null));
             }
             ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'].forEach(c => $box.append(`<span class="lp-handle ${c}" data-c="${c}"></span>`));
             if (hidden[i]) $box.attr('title', __('Not printed for this document (empty value)'));
