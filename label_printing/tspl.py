@@ -34,9 +34,10 @@ def render(template, elements, printer):
         out.append('BLINE 2 mm,0 mm')
     else:
         out.append(f"GAP {flt(template.get('vertical_gap_mm')) or 2:g} mm,0 mm")
-    if printer.get('darkness') is not None:
+    use_erpnext = (printer.get('settings_source') or '') == 'ERPNext settings'  # else the printer keeps its own density / speed
+    if use_erpnext and printer.get('darkness') is not None:
         out.append(f"DENSITY {min(15, max(0, round(cint(printer.get('darkness')) / 2)))}")  # 0-30 scale -> TSPL 0-15
-    if printer.get('print_speed'):
+    if use_erpnext and printer.get('print_speed'):
         out.append(f"SPEED {cint(printer.get('print_speed'))}")
     out.append(f"REFERENCE {cint(printer.get('label_home_x'))},{cint(printer.get('label_home_y'))}")
     out.append('CODEPAGE UTF-8')

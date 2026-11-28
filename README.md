@@ -125,6 +125,21 @@ All DocTypes in this app are standard (not "custom") DocTypes. That matters: Fra
 
 The app ships a **Sidebar** (`label_printing/sidebar/`): Home, Print Labels, then Setup (Label Templates, Printers, Printer Rules) and History (Print Jobs, Print Log). It also ships a **Dock** entry and a desktop icon, and is listed on the apps screen through `add_to_apps_screen`.
 
+## Printer settings: who decides darkness, speed and media
+
+Each **Manage Printer** has **Darkness, Speed and Media Settings**:
+
+- **Printer's own settings** (default, recommended) - the printer keeps the darkness, speed, media sensing and print method set on the printer itself (front panel, Zebra Setup Utilities, driver, calibration). ERPNext sends only the label size and layout.
+- **ERPNext settings** - every label also carries Darkness and Print Speed from Manage Printer, and Media Type and Print Method from the Label Template, overriding the printer.
+
+Troubleshooting a thermal printer:
+
+| Symptom | Likely cause | What to do |
+|---|---|---|
+| Labels come out blank or very faint | Darkness too low, or the print method does not match the stock (thermal-transfer labels need a ribbon; direct-thermal labels do not) | Diagnostics → Print Printer Settings to see what the printer is using. With ERPNext settings, raise Darkness in steps of 2 and check Print Method on the template. |
+| One print feeds several labels | The template's Label Height is longer than the physical label, or the printer has not measured the roll | Make Label Width / Height on the template match one physical label exactly, then Diagnostics → Calibrate Labels. |
+| Print is shifted | Label home / offsets | Adjust Label Home and the offsets on Manage Printer. |
+
 ## Printers and languages
 
 | Printer | Printer Language | Connection |

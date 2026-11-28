@@ -62,7 +62,8 @@ def _image_zpl(image_url, x, y, width_mm, height_mm, dpi):
 
 def render_zpl(template, elements, printer_doc):
     dpi = cint(printer_doc.dpi) or 203
-    zpl = [label_start(template.label_width_mm, template.label_height_mm, dpi, printer_doc)]
+    zpl = [label_start(template.label_width_mm, template.label_height_mm, dpi, printer_doc,
+                       media_type=template.get('media_type'), print_method=template.get('print_method'))]
     for el in elements:
         kind, x, y, rotation = el['type'], el['x'], el['y'], el['rotation']
         if kind == 'Text':
@@ -118,7 +119,7 @@ def render_label_row(template, parent, labels, printer=None, label_count=1):
         elements.extend(offset_elements(resolve_template(template, ctx, strict=True), position * (media.w + media.hgap)))
     row_template = frappe._dict(
         label_width_mm=media.page_w, label_height_mm=media.h,
-        media_type=template.get('media_type'), vertical_gap_mm=template.get('vertical_gap_mm'),
+        media_type=template.get('media_type'), print_method=template.get('print_method'), vertical_gap_mm=template.get('vertical_gap_mm'),
     )
     return render_elements(row_template, elements, printer_doc)
 
@@ -493,3 +494,40 @@ def test_print_on_server(printer):
     elements = resolve_template(template, LabelContext(frappe._dict(doctype=None, name='TEST')))
     send_to_network_printer(printer_doc, render_elements(template, elements, printer_doc))
     return True
+
+
+# ---- printer maintenance commands -------------------------------------------------
+# Fixed commands only (never free text from the browser). A network printer
+# receives them from the server; for a Browser Print printer the code is
+# returned and the workstation sends it.
+PRINTER_COMMANDS = {
+    'calibrate': {
+        'ZPL': '~JC',            # measure the label length and gap; fixes "feeds several blank labels"
+        'TSPL': 'GAPDETECT\r\n',
+    },
+    'config_label': {
+        'ZPL': '~WC',            # prints the printer's current configuration (darkness, mode, label length...)
+        'TSPL': 'SELFTEST\r\n',
+    },
+    'save_settings': {
+        'ZPL': '^XA^JUS^XZ',     # keep the current settings after power-off
+        'TSPL': '',
+    },
+}
+
+
+@frappe.whitelist()
+def printer_command(printer, command):
+    printer_doc = frappe.get_doc('Manage Printer', printer)
+    printer_doc.check_permission('write')
+    language = printer_doc.get('printer_language') or 'ZPL'
+    code = (PRINTER_COMMANDS.get(command) or {}).get(language)
+    if code is None:
+        frappe.throw(_('Unknown printer command.'))
+    if not code:
+        frappe.throw(_('{0} printers have no such command.').format(language))
+    sent = False
+    if printer_doc.get('connection_type') == SERVER_CONNECTION:
+        send_to_network_printer(printer_doc, code)
+        sent = True
+    return {'code': code, 'sent': sent, 'printer': printer_doc.as_dict()}
