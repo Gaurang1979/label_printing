@@ -13,8 +13,15 @@ frappe.ui.form.on("Manage Printer", {
                 if (!(devices || []).length) return frappe.msgprint({title:__("Browser Print Devices"),message:__("Zebra Browser Print is running, but it found no printers. Check that the printer is switched on and connected.")});
                 const d = new frappe.ui.Dialog({
                     title: __("Printers found on this workstation"),
-                    fields: [{fieldname:"device",fieldtype:"Select",label:__("Printer"),reqd:1,options:devices.map(x => x.name),default:devices[0].name,
-                        description:__("The selected name is saved as this printer's Browser Print Printer Name.")}],
+                    // Two printers of the same model report the same name; their
+                    // unique ID tells them apart, so that is what gets saved then.
+                    fields: [{fieldname:"device",fieldtype:"Select",label:__("Printer"),reqd:1,
+                        options:devices.map(x => {
+                            const twin = devices.filter(y => y.name === x.name).length > 1;
+                            return {value: twin ? x.uid : x.name, label: twin ? `${x.name} (${x.uid})` : x.name};
+                        }),
+                        default:(devices.filter(y => y.name === devices[0].name).length > 1 ? devices[0].uid : devices[0].name),
+                        description:__("Saved as this printer's Browser Print Printer Name. If two printers have the same name, pick each by its ID and use Test Print to see which one prints.")}],
                     primary_action_label: __("Use This Printer"),
                     primary_action(values) { d.hide(); frm.set_value("browser_print_name", values.device).then(() => frm.save()); },
                 });

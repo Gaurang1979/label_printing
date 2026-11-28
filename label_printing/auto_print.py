@@ -51,10 +51,10 @@ def print_for_document(doctype, name):
     )
     for row in templates:
         try:
-            from .governance import resolve_printer
+            from .governance import pick_printer
 
             template = frappe.get_doc('Label Template', row.name)
-            printer = resolve_printer(template, doctype, name)
+            printer = pick_printer(template, doctype, name)
             if frappe.db.get_value('Manage Printer', printer, 'connection_type') != SERVER_CONNECTION:
                 continue  # browser-connected printer: printed by the submitting user's browser
             parent = frappe.get_doc(doctype, name)

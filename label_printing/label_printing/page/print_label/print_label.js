@@ -92,7 +92,9 @@ bench restart</pre>
 .pl-bar-sub{font-size:11px;color:var(--text-muted)}
 .pl-bar label{margin:0;font-size:12px;display:inline-flex;align-items:center;gap:5px}
 .pl-bar .pl-reason{width:220px}
-.pl-bar .pl-output{width:210px}
+.pl-bar .pl-output{width:190px}
+.pl-bar .pl-printer{width:300px;max-width:100%}
+.pl-bar .pl-printer.pl-wrong{border-color:var(--red-500,#e24c4c);color:var(--red-600,#c0392b)}
 .pl-progress{height:4px;border-radius:2px;background:var(--control-bg);overflow:hidden;margin-top:5px;display:none}
 .pl-progress > div{height:100%;width:0;background:var(--primary-color);transition:width .2s}
 </style>
@@ -173,6 +175,7 @@ bench restart</pre>
 
   <div class="pl-bar">
     <div class="pl-bar-count"><b class="pl-bar-title"></b><div class="pl-bar-sub"></div><div class="pl-progress"><div></div></div></div>
+    <select class="pl-select pl-printer" title="${__('Printer, with the label size loaded in it')}" style="display:none"></select>
     <select class="pl-select pl-output">
       <option value="zebra">${__('Label printer')}</option>
       <option value="pdf">${__('PDF (normal printer)')}</option>
@@ -196,6 +199,26 @@ bench restart</pre>
 
     // ---- Output + Zebra Browser Print status -----------------------------
     const output = () => $r.find('.pl-output').val() || 'zebra';
+    // ---- Printer choice: every enabled printer with the label size loaded in it ----
+    let printer_choice = { printers: [], default: null, label: {} };
+    const chosen_printer = () => printer_choice.printers.find(p => p.name === $r.find('.pl-printer').val()) || null;
+    async function load_printers() {
+        const $s = $r.find('.pl-printer').empty();
+        printer_choice = { printers: [], default: null, label: {} };
+        if (!state.template) { $s.hide(); return; }
+        try {
+            printer_choice = await api('label_printing.governance.get_printer_options', { template: state.template.name, source_doctype: state.doc_name ? state.doctype : null, source_name: state.doc_name || null }) || printer_choice;
+        } catch (e) { console.error(e); }
+        printer_choice.printers.forEach(p => $s.append($('<option>').val(p.name).text(label_printing.printer_option_label(p))));
+        if (printer_choice.default) $s.val(printer_choice.default);
+        show_printer_choice();
+    }
+    function show_printer_choice() {
+        const p = chosen_printer();
+        $r.find('.pl-printer').toggle(output() === 'zebra' && state.tab === 'doc' && printer_choice.printers.length > 0).toggleClass('pl-wrong', !!p && p.matches === false);
+    }
+    $r.find('.pl-printer').on('change', () => { show_printer_choice(); check_agent(); });
+
     // Says where the chosen label will print. Zebra Browser Print is only
     // probed when the label's printer actually uses it -- a network printer
     // is printed by the server and needs nothing on this computer.
@@ -211,10 +234,12 @@ bench restart</pre>
         const $t = $a.find('.pl-agent-text').removeAttr('title');
         const set = (cls, text, title) => { if (seq !== agent_seq) return; $a.removeClass('ok bad').addClass(cls); $t.text(text); if (title) $t.attr('title', title); };
         if (output() !== 'zebra') return set('', __('Output: PDF for a normal printer.'));
-        const printer_name = state.tab === 'doc' && state.template ? state.template.printer : null;
-        if (!printer_name) return set('', state.tab === 'doc' ? __('Choose a label to see where it prints.') : __('Each serial prints on its label\'s printer.'));
-        const printer = await get_printer(printer_name);
-        const shown = (printer && (printer.printer_name || printer.name)) || printer_name;
+        const printer = state.tab === 'doc' ? chosen_printer() : null;
+        if (!printer) return set('', state.tab === 'doc' ? __('Choose a label to see where it prints.') : __('Each serial prints on a printer loaded with its label size.'));
+        const shown = printer.printer_name || printer.name;
+        if (printer.matches === false) {
+            return set('bad', __('{0} has {1} labels loaded; this label is {2} x {3} mm. Choose another printer.', [shown, printer.loaded, printer_choice.label.width, printer_choice.label.height]));
+        }
         if (printer && printer.connection_type === label_printing.SERVER_CONNECTION) {
             return set('ok', __('Printer: {0} (network, {1}:{2}) - printed by the server', [shown, printer.ip_address || '?', cint(printer.port) || 9100]));
         }
@@ -232,7 +257,7 @@ bench restart</pre>
         frappe.msgprint({ title: __('Printer not reachable'), indicator: 'red', message: `<p>${esc(detail)}</p>
             <p>${__('Zebra Browser Print is a small program from Zebra that must be installed and running on this computer, with the printer added in it. If your printer is on the network, you can instead set its Connection Type to "Network - Direct from Server" in Manage Printer, and nothing is needed on this computer.')}</p>` });
     });
-    $r.find('.pl-output').on('change', () => { check_agent(); refresh_bar(); });
+    $r.find('.pl-output').on('change', () => { show_printer_choice(); check_agent(); refresh_bar(); });
 
     // ---- Action bar -------------------------------------------------------
     function current_plan() {
@@ -263,6 +288,11 @@ bench restart</pre>
     // The one place anything on this page prints from.
     async function print_plan(p) {
         if (state.busy || !p || !p.jobs.length) return;
+        if (output() === 'zebra' && state.tab === 'doc') {
+            const answer = await label_printing.confirm_printer_size(chosen_printer(), printer_choice.label);
+            if (answer === 'cancel') return;
+            if (answer === 'updated') { const keep = $r.find('.pl-printer').val(); await load_printers(); $r.find('.pl-printer').val(keep); show_printer_choice(); check_agent(); }
+        }
         const total = p.jobs.reduce((n, j) => n + j.ids.length, 0);
         let done = 0, res = {};
         const $fill = $r.find('.pl-progress').show().find('div').css('width', '0');
@@ -295,6 +325,7 @@ bench restart</pre>
         $r.find('.pl-tab-btn').removeClass('active'); $(this).addClass('active');
         $r.find('.pl-tab-body').removeClass('active');
         $r.find(`.pl-tab-body[data-tab-body="${state.tab}"]`).addClass('active');
+        show_printer_choice();
         refresh_bar();
         check_agent();
     });
@@ -343,6 +374,7 @@ bench restart</pre>
         $r.find('.pl-filter-rows').empty();
         $r.find('.pl-add-filter').hide();
         $r.find('.pl-needs-doctype').toggleClass('pl-disabled', !state.doctype);
+        load_printers();
         show_main_preview();
         clear_step4();
     }
@@ -389,6 +421,7 @@ bench restart</pre>
         const sheet = t.page_format && t.page_format !== 'Roll';
         if (sheet && output() !== 'pdf') $r.find('.pl-output').val('pdf');
         $r.find('.pl-output option[value="zebra"]').prop('disabled', !!sheet);
+        await load_printers();
         check_agent();
         show_main_preview();
         await load_filter_fields();
@@ -454,6 +487,9 @@ bench restart</pre>
             e.preventDefault(); state.doc_name = null; state.doc_title = null;
             $r.find('.pl-selected-doc-slot').empty(); show_main_preview(); clear_step4();
         });
+        // printer rules can depend on the document (its warehouse), so choose again
+        await load_printers();
+        check_agent();
         await maybe_show_step4();
     }
 
@@ -479,7 +515,7 @@ bench restart</pre>
     const job_options = (row) => ({
         source_doctype: state.doctype, source_name: state.doc_name, row: row || null,
         child_table: row ? state.template.source_child_table : null,
-        template: state.template.name, printer: state.template.printer,
+        template: state.template.name, printer: (chosen_printer() || {}).name || null,
     });
 
     async function render_item_table($panel, printed_set) {
@@ -779,7 +815,7 @@ bench restart</pre>
         const jobs = all_serial_checks().filter(':checked').map(function () {
             const s = serial_state.serials[$(this).attr('data-idx')];
             const src = s && s._source;
-            return src ? [{ ids: [s.name], options: { source_doctype: src.source_doctype, source_name: src.source_name, template: src.template, printer: src.printer } }] : [];
+            return src ? [{ ids: [s.name], options: { source_doctype: src.source_doctype, source_name: src.source_name, template: src.template, printer: null } }] : [];
         }).get();
         return jobs.length ? { jobs } : null;
     };

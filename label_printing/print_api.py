@@ -271,7 +271,7 @@ def create_job(template_doc, source_doctype, source_name, printer, serials, chil
 
 
 @frappe.whitelist()
-def create_print_job(source_doctype,source_name,template,printer,serials,child_table=None,child_row_idx=None,reprint=False,reprint_reason=None):
+def create_print_job(source_doctype,source_name,template,printer=None,serials=None,child_table=None,child_row_idx=None,reprint=False,reprint_reason=None,allow_size_mismatch=0):
     if isinstance(serials,str): serials=frappe.parse_json(serials)
     if not serials: frappe.throw(_('Select at least one serial number.'))
     # Printing a label again needs no reason or approval: `reprint` is kept only
@@ -280,11 +280,15 @@ def create_print_job(source_doctype,source_name,template,printer,serials,child_t
     template_doc=frappe.get_doc('Label Template',template)
     if template_doc.status!='Active': frappe.throw(_('Only an Active template can be printed.'))
     _validate_serials_against_source(template_doc,source_doctype,source_name,child_row_idx,serials)
-    if not reprint:
-        # a reprint goes back to the printer that made the original label;
-        # a new print follows the Label Printer Rules
-        from .governance import resolve_printer
-        printer=resolve_printer(template_doc,source_doctype,source_name)
+    from .governance import ensure_printer_fits, pick_printer
+    # The printer the operator chose is used as chosen. With none given, the
+    # Label Printer Rules and the loaded label sizes decide.
+    if not printer:
+        printer=pick_printer(template_doc,source_doctype,source_name)
+    if not printer: frappe.throw(_('No printer is set for this label.'))
+    printer_doc=frappe.get_doc('Manage Printer',printer)
+    if not printer_doc.enabled: frappe.throw(_('Printer {0} is disabled.').format(printer))
+    ensure_printer_fits(printer_doc,template_doc,allow_mismatch=bool(cint(allow_size_mismatch)))
     return create_job(template_doc,source_doctype,source_name,printer,serials,child_row_idx,reprint,reprint_reason)
 
 

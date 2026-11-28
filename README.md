@@ -126,6 +126,16 @@ All DocTypes in this app are standard (not "custom") DocTypes. That matters: Fra
 
 The app ships a **Sidebar** (`label_printing/sidebar/`): Home, Print Labels, then Setup (Label Templates, Printers, Printer Rules) and History (Print Jobs, Print Log). It also ships a **Dock** entry and a desktop icon, and is listed on the apps screen through `add_to_apps_screen`.
 
+## Several printers, each with its own label roll
+
+A workstation can have several label printers, of the same model or not, each loaded with a different roll.
+
+- On each **Manage Printer**, record **Labels Loaded in This Printer** (width and height in mm). Leave it blank for a printer that takes any size.
+- When printing, the **printer chooser** lists every enabled printer with its loaded size, and preselects one whose roll matches the label. A printer with the wrong roll is marked **WRONG SIZE**.
+- A label is never sent to a printer recorded with a different size. If you have just changed the roll, the warning offers **I loaded ... labels**, which updates the printer's record (operators can do this).
+- Batch printing, auto-print and Print by Serial Number pick a matching printer by themselves, and stop with a clear message if none matches.
+- **Two printers of the same model on one computer** report the same name to Zebra Browser Print. **Diagnostics → Discover Printers** then lists them with their unique IDs; choose one per Manage Printer record and use Test Print to see which is which.
+
 ## Printer settings: who decides darkness, speed and media
 
 Each **Manage Printer** has **Darkness, Speed and Media Settings**:

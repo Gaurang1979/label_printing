@@ -17,7 +17,7 @@ import json
 
 import frappe
 from frappe import _
-from frappe.utils import cint
+from frappe.utils import cint, flt
 
 from .layout import LabelContext, as_template, evaluate_condition
 
@@ -180,7 +180,94 @@ def resolve_printer(template_doc, source_doctype, source_name, user=None):
     return template_doc.printer
 
 
+# ---- loaded label size --------------------------------------------------------------
+# One workstation can have several printers (same model or not), each with a
+# different roll. Every Manage Printer records the label size loaded in it;
+# a label goes only to a printer whose roll matches its template.
+
+SIZE_TOLERANCE_MM = 1.0
+PRINTER_FIELDS = ['name', 'printer_name', 'printer_model', 'connection_type', 'printer_language', 'browser_print_name',
+                  'ip_address', 'port', 'loaded_label_width_mm', 'loaded_label_height_mm', 'loaded_label_note',
+                  'settings_source', 'darkness', 'print_method']
+
+
+def size_matches(printer, template_doc):
+    """True / False, or None when the printer's loaded size is not recorded
+    (such a printer is treated as taking any size)."""
+    width, height = flt(printer.get('loaded_label_width_mm')), flt(printer.get('loaded_label_height_mm'))
+    if not width or not height:
+        return None
+    return (abs(width - flt(template_doc.get('label_width_mm'))) <= SIZE_TOLERANCE_MM
+            and abs(height - flt(template_doc.get('label_height_mm'))) <= SIZE_TOLERANCE_MM)
+
+
+def loaded_text(printer):
+    width, height = flt(printer.get('loaded_label_width_mm')), flt(printer.get('loaded_label_height_mm'))
+    return f'{width:g} x {height:g} mm' if width and height else ''
+
+
+def ensure_printer_fits(printer_doc, template_doc, allow_mismatch=False):
+    """Stop a label going to a printer loaded with a different label size."""
+    if size_matches(printer_doc, template_doc) is False and not allow_mismatch:
+        frappe.throw(
+            _('Printer {0} has {1} labels loaded, but this label is {2} x {3} mm. Choose a printer with the right roll, or update the loaded label size on the printer.').format(
+                printer_doc.get('printer_name') or printer_doc.get('name'), loaded_text(printer_doc),
+                f"{flt(template_doc.get('label_width_mm')):g}", f"{flt(template_doc.get('label_height_mm')):g}"),
+            title=_('Wrong label size in the printer'),
+        )
+
+
+def pick_printer(template_doc, source_doctype, source_name):
+    """Printer for a print nobody chose a printer for (batch, auto-print,
+    print by serial number): the rule / template printer if its roll
+    matches, otherwise the first enabled printer with a matching roll.
+    If none matches, the rule / template printer is returned and the size
+    check in create_print_job reports the mismatch."""
+    preferred = resolve_printer(template_doc, source_doctype, source_name)
+    printer = frappe.db.get_value('Manage Printer', preferred, PRINTER_FIELDS, as_dict=True) if preferred else None
+    if printer and size_matches(printer, template_doc) is not False:
+        return preferred
+    for other in frappe.db.get_all('Manage Printer', filters={'enabled': 1}, fields=PRINTER_FIELDS, order_by='creation asc'):
+        if size_matches(other, template_doc):
+            return other.name
+    return preferred
+
+
+@frappe.whitelist()
+def get_printer_options(template, source_doctype=None, source_name=None):
+    """Every enabled printer with the label size loaded in it and whether
+    that fits this template, plus the one to preselect."""
+    template_doc = frappe.get_doc('Label Template', template)
+    printers = frappe.db.get_all('Manage Printer', filters={'enabled': 1}, fields=PRINTER_FIELDS, order_by='printer_name asc')
+    for printer in printers:
+        printer['matches'] = size_matches(printer, template_doc)
+        printer['loaded'] = loaded_text(printer)
+    default = pick_printer(template_doc, source_doctype, source_name) if (source_doctype and source_name) else None
+    if not default:
+        ordered = sorted(printers, key=lambda p: (p['name'] != template_doc.printer, p['matches'] is False))
+        fitting = [p for p in ordered if p['matches'] is not False]
+        default = (fitting or ordered or [{}])[0].get('name')
+    return {
+        'printers': printers, 'default': default,
+        'label': {'width': flt(template_doc.label_width_mm), 'height': flt(template_doc.label_height_mm)},
+    }
+
+
+@frappe.whitelist()
+def set_loaded_label_size(printer, width, height):
+    """Record a roll change. Operators change rolls, so anyone who may use
+    the app may do this (it changes nothing else on the printer)."""
+    from .api import APP_ROLES
+
+    frappe.only_for(tuple(APP_ROLES))
+    width, height = flt(width), flt(height)
+    if width <= 0 or height <= 0:
+        frappe.throw(_('Enter the label width and height in mm.'))
+    frappe.db.set_value('Manage Printer', printer, {'loaded_label_width_mm': width, 'loaded_label_height_mm': height})
+    return {'printer': printer, 'loaded': f'{width:g} x {height:g} mm'}
+
+
 @frappe.whitelist()
 def resolve_printer_for(template, source_doctype, source_name):
     template_doc = frappe.get_doc('Label Template', template)
-    return frappe.get_doc('Manage Printer', resolve_printer(template_doc, source_doctype, source_name)).as_dict()
+    return frappe.get_doc('Manage Printer', pick_printer(template_doc, source_doctype, source_name)).as_dict()
