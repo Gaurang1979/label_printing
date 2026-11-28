@@ -3,7 +3,10 @@ frappe.ui.form.on("Manage Printer", {
     refresh(frm) {
         frm.trigger("connection_type");
         if (frm.is_new()) return;
-        frm.add_custom_button(__("Test Print"), () => label_printing.test_print(frm.doc)).removeClass("btn-default").addClass("btn-primary");
+        frm.add_custom_button(__("Test Print"), () => {
+            if (frm.is_dirty()) return frappe.msgprint(__("Save the printer first, so the test uses the settings you just changed."));
+            label_printing.test_print(frm.doc);
+        }).removeClass("btn-default").addClass("btn-primary");
         label_printing.show_printer_status(frm);
         frm.add_custom_button(__("Discover Printers"), () => {
             label_printing.browser_print.discover(devices => {

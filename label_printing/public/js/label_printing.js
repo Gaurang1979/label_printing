@@ -140,21 +140,27 @@ label_printing.execute_job_by_name = async function(job_name, frm=null, opts={})
 label_printing.SERVER_CONNECTION = "Network - Direct from Server";
 
 label_printing.test_print = async function(printer) {
+    // The test label is built on the server exactly like a real label, so it
+    // carries the same darkness / speed / media settings a real one would.
+    // Save the printer first: the server reads the saved record.
     const bp = label_printing.browser_print;
-    if (printer && printer.connection_type === label_printing.SERVER_CONNECTION) {
-        try {
-            await frappe.call({method:"label_printing.print_api.test_print_on_server", args:{printer:printer.name}});
-            frappe.msgprint({title:__("Test Print"), indicator:"green", message:__("Test label sent by the server to {0}:{1}.", [frappe.utils.escape_html(printer.ip_address || ""), cint(printer.port) || 9100])});
-        } catch (e) { /* the server's own error message is already shown */ }
-        return;
-    }
     try {
-        const device = await bp.resolve_device(printer);
-        const stamp = frappe.datetime.now_datetime();
-        await bp.send(device, `^XA^FO30,30^A0N,36,36^FDLabel Printing test^FS^FO30,80^A0N,24,24^FD${String(printer.printer_name || printer.name || "").replace(/[\^~]/g, " ")}^FS^FO30,115^A0N,24,24^FD${stamp}^FS^XZ`);
-        frappe.msgprint({title:__("Test Print"), indicator:"green", message:__("Test label sent to {0}.", [frappe.utils.escape_html(device.name || device.uid || "")])});
+        const out = await frappe.call({method:"label_printing.print_api.test_label", args:{printer:printer.name}}).then(r => r.message);
+        let target;
+        if (out.sent) {
+            target = `${out.printer.ip_address || ""}:${cint(out.printer.port) || 9100}`;
+        } else {
+            const device = await bp.resolve_device(out.printer);
+            await bp.send(device, out.code);
+            target = device.name || device.uid || "";
+        }
+        const own = (out.printer.settings_source || "") !== "ERPNext settings";
+        frappe.msgprint({title:__("Test Print"), indicator:"green", message:
+            __("Test label sent to {0}.", [frappe.utils.escape_html(target)]) + "<br><br>" +
+            (own ? __("It used the printer's own darkness and print method. If it came out blank, set Darkness, Speed and Media Settings to ERPNext settings, choose the Print Method, set Darkness to 25, save and test again.")
+                 : __("It used ERPNext settings: darkness {0}, {1}. If it is blank or faint, raise Darkness (max 30), save and test again.", [cint(out.printer.darkness), frappe.utils.escape_html(out.printer.print_method || "")]))});
     } catch (e) {
-        frappe.msgprint({title:__("Test Print failed"), indicator:"red", message:frappe.utils.escape_html((e && e.message) || String(e))});
+        if (e && e.message) frappe.msgprint({title:__("Test Print failed"), indicator:"red", message:frappe.utils.escape_html(e.message)});
     }
 };
 
