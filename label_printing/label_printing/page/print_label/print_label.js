@@ -111,7 +111,7 @@ frappe.pages['print-label'].on_page_load = function (wrapper) {
         <div class="pl-panel">
           <div class="pl-label">${__('Label preview')}</div>
           <div class="pl-preview pl-main-preview"><span class="pl-card-sub">${__('Choose a label to see it here.')}</span></div>
-          <div class="pl-preview-note">${__('Layout preview only. Barcodes and exact fonts appear on the printed label.')}</div>
+          <div class="pl-preview-note">${__('Shown with the chosen document\'s real values. Printer fonts differ slightly from the screen.')}</div>
         </div>
         <div class="pl-panel pl-step-4"><div class="pl-empty">${__('Choose a label and a document to list what can be printed.')}</div></div>
       </div>
@@ -277,49 +277,22 @@ frappe.pages['print-label'].on_page_load = function (wrapper) {
         if (!template_cache[name]) template_cache[name] = api('frappe.client.get', { doctype: 'Label Template', name });
         return template_cache[name];
     }
-    async function render_preview($container, template_name, values, max_px) {
-        const tpl = await get_template(template_name);
-        const pw = flt(tpl.label_width_mm) || 50, ph = flt(tpl.label_height_mm) || 30;
-        const scale = Math.max(1, Math.min((max_px || 360) / pw, 260 / ph, 6));
-        const canvas = $(`<div class="pl-preview-canvas" style="width:${pw * scale}px;height:${ph * scale}px"></div>`);
-        $container.empty().append(canvas);
-        (tpl.objects || []).slice().sort((a, b) => (a.z_index || 1) - (b.z_index || 1)).forEach(o => {
-            let value = '';
-            if (o.fieldname) {
-                const real = values ? values[o.fieldname] : undefined;
-                value = is_empty(real) ? '{' + o.fieldname + '}' : String(real);
-            } else value = o.fixed_text || '';
-            const css = { position: 'absolute', left: flt(o.x_mm) * scale, top: flt(o.y_mm) * scale, overflow: 'hidden', whiteSpace: 'nowrap', lineHeight: 1.1 };
-            const el = $('<div></div>');
-            if (o.object_type === 'Text') {
-                // font_size is the ZPL font height in dots (203 dpi = 8 dots per mm)
-                css.fontSize = Math.max(6, flt(o.font_size || 28) / 8 * scale) + 'px';
-                el.text(value);
-            } else if (o.object_type === 'Line') {
-                css.width = Math.max(1, flt(o.width_mm || 10) * scale); css.height = Math.max(1, flt(o.height_mm) * scale); css.background = '#111';
-            } else if (o.object_type === 'Rectangle') {
-                css.width = Math.max(2, flt(o.width_mm || 10) * scale); css.height = Math.max(2, flt(o.height_mm || 10) * scale); css.border = '1px solid #111';
-            } else {
-                // Barcodes / 2D codes / images: a labelled placeholder box of the right size.
-                const square = ['QR Code', 'DataMatrix', 'Aztec'].includes(o.object_type);
-                const w = Math.max(8, flt(o.width_mm || (square ? 10 : 30)) * scale);
-                Object.assign(css, {
-                    width: w, height: square ? w : Math.max(8, flt(o.height_mm || 12) * scale), fontSize: '9px', display: 'flex',
-                    alignItems: 'flex-end', justifyContent: 'center', whiteSpace: 'normal', textAlign: 'center', border: '1px solid #111',
-                    background: (o.object_type === 'Barcode' || o.object_type === 'PDF417')
-                        ? 'repeating-linear-gradient(90deg,#111 0 2px,#fff 2px 4px,#111 4px 5px,#fff 5px 8px)'
-                        : (o.object_type === 'Image' ? '#eee' : 'repeating-conic-gradient(#111 0 25%,#fff 0 50%) 0 0/6px 6px'),
-                });
-                el.append($('<span style="background:#fff;padding:0 3px"></span>').text(o.object_type === 'Image' ? __('Image') : value));
-            }
-            canvas.append(el.css(css));
-        });
-        return tpl;
+    // Real preview: values are resolved on the server from the chosen
+    // document (same engine as the printed output) and drawn, barcodes
+    // included, by the shared renderer in label_render.js.
+    let preview_seq = 0;
+    async function render_preview($container, template_name, source, max_px) {
+        const seq = ++preview_seq;
+        const layout = await label_printing.fetch_layout(template_name, source || {});
+        if (seq !== preview_seq && $container.hasClass('pl-main-preview')) return;
+        label_printing.draw_label($container, layout, { max_width: max_px || 420, max_height: 300 });
     }
-    function show_main_preview(values) {
+    // source: {row_idx, serial_no} within the chosen document (optional)
+    function show_main_preview(source) {
         const $p = $r.find('.pl-main-preview');
         if (!state.template) return $p.html(`<span class="pl-card-sub">${__('Choose a label to see it here.')}</span>`);
-        return render_preview($p, state.template.name, values || null).catch(e => console.error(e));
+        const src = state.doc_name ? Object.assign({ doctype: state.doctype, name: state.doc_name }, source || {}) : {};
+        return render_preview($p, state.template.name, src).catch(e => console.error(e));
     }
 
     // ---- Step 1: document type ---------------------------------------------
@@ -504,7 +477,7 @@ frappe.pages['print-label'].on_page_load = function (wrapper) {
 
         // Preview shows the row's own values over the document's; on a
         // per-serial label serial_no is that one serial (as it prints).
-        const preview_values = (group, id) => Object.assign({}, doc, group.row, { serial_no: id || group.ids[0] });
+        const preview_values = (group, id) => ({ row_idx: group.row.idx, serial_no: id || group.ids[0], label_no: 1, label_count: group.ids.length });
         show_main_preview(preview_values(groups[0]));
 
         const incomplete_count = groups.filter(g => g.missing.length).length;
@@ -668,7 +641,7 @@ frappe.pages['print-label'].on_page_load = function (wrapper) {
 
     async function render_document_level($panel, printed_set) {
         const doc = await api('frappe.client.get', { doctype: state.doctype, name: state.doc_name });
-        show_main_preview(doc);
+        show_main_preview({ serial_no: state.doc_name });
         const missing = state.filter_fields.filter(f => f.scope === 'parent' && is_empty(doc[f.value])).map(f => f.label);
         const already = printed_set.size;
         $panel.append(`
@@ -678,7 +651,11 @@ frappe.pages['print-label'].on_page_load = function (wrapper) {
             <div class="pl-preview-note">${__('One label per carton or pallet. With more than one, labels are numbered {0}-1, {0}-2, ...', [esc(state.doc_name)])}</div>
             ${already ? `<div class="pl-preview-note">${__('{0} label(s) were already printed for this document. Tick Reprint below to replace a damaged label.', [already])}</div>` : ''}
         `);
-        $panel.find('.pl-copies').on('input change', refresh_bar);
+        $panel.find('.pl-copies').on('input change', () => {
+            refresh_bar();
+            const n = Math.max(1, cint($panel.find('.pl-copies').val()) || 1);
+            show_main_preview({ serial_no: n === 1 ? state.doc_name : `${state.doc_name}-1`, label_no: 1, label_count: n });
+        });
         plan.doc = () => {
             const n = Math.min(500, Math.max(1, cint($panel.find('.pl-copies').val()) || 1));
             const ids = n === 1 ? [state.doc_name] : Array.from({ length: n }, (_, i) => `${state.doc_name}-${i + 1}`);
@@ -732,7 +709,7 @@ frappe.pages['print-label'].on_page_load = function (wrapper) {
             const source = await find_source(s);
             if (source && !preview_shown) {
                 preview_shown = true;
-                render_preview($r.find('.pl-serial-preview'), source.template, { serial_no: s.name }, 280).catch(e => console.error(e));
+                render_preview($r.find('.pl-serial-preview'), source.template, { doctype: source.source_doctype, name: source.source_name, serial_no: s.name }, 280).catch(e => console.error(e));
             }
             $list.append(`<div class="pl-item-group" data-idx="${idx}" data-search="${esc(s.name.toLowerCase())}">
                 <div class="pl-item-group-head">

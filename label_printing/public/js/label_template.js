@@ -45,6 +45,7 @@ frappe.ui.form.on('Label Template', {
         });
     },
     printer(frm) { label_printing.validate_printer_width(frm); },
+    media_type(frm) { label_printing.refresh_designer_if_ready(frm); },
     label_width_mm(frm) { label_printing.validate_printer_width(frm); label_printing.refresh_designer_if_ready(frm); },
     label_height_mm(frm) { label_printing.validate_printer_width(frm); label_printing.refresh_designer_if_ready(frm); }
 });
@@ -116,7 +117,7 @@ label_printing.validate_layout = function(frm) {
     (frm.doc.objects||[]).forEach((o,i)=>{
         if(flt(o.x_mm)<0||flt(o.y_mm)<0) errors.push(__('Object {0}: X/Y cannot be negative.',[i+1]));
         if(flt(o.x_mm)+flt(o.width_mm)>w||flt(o.y_mm)+flt(o.height_mm)>h) errors.push(__('Object {0}: outside label bounds.',[i+1]));
-        if(['Text','Barcode','DataMatrix','QR Code','PDF417','Aztec'].includes(o.object_type)&&!o.fieldname&&!o.fixed_text) errors.push(__('Object {0}: map an ERPNext field or enter a fixed value.',[i+1]));
+        if(['Text','Barcode','DataMatrix','QR Code','PDF417','Aztec'].includes(o.object_type)&&!o.content&&!o.fieldname&&!o.fixed_text) errors.push(__('Object {0}: map an ERPNext field or enter a fixed value.',[i+1]));
     });
     frappe.msgprint({title:errors.length?__('Layout Warnings'):__('Layout Valid'),indicator:errors.length?'orange':'green',message:errors.length?errors.join('<br>'):__('No obvious layout errors were found.')});
 };

@@ -21,5 +21,5 @@ class ManagePrinter(Document):
                     f"Printer {existing[0]} is already the default printer for {self.branch}."
                 )
 
-        if self.connection_type == "Browser Print - Network" and not self.ip_address:
-            frappe.throw("IP Address is required for Browser Print - Network.")
+        if self.connection_type in ("Browser Print - Network", "Network - Direct from Server") and not self.ip_address:
+            frappe.throw(f"IP Address is required for {self.connection_type}.")

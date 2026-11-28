@@ -1,5 +1,6 @@
 frappe.ui.form.on("Manage Printer", {
     refresh(frm) {
+        frm.trigger("connection_type");
         if (frm.is_new()) return;
         frm.add_custom_button(__("Test Print"), () => label_printing.test_print(frm.doc)).removeClass("btn-default").addClass("btn-primary");
         label_printing.show_printer_status(frm);
@@ -22,6 +23,7 @@ frappe.ui.form.on("Manage Printer", {
             }});
         }, __("Diagnostics"));
     },
+    printer_language(frm) { frm.trigger("connection_type"); },
     printer_model(frm) {
         if (frm.doc.printer_model === "Zebra ZD230") {
             frm.set_value("manufacturer", "Zebra");
@@ -34,10 +36,15 @@ frappe.ui.form.on("Manage Printer", {
         }
     },
     connection_type(frm) {
-        const network = frm.doc.connection_type === "Browser Print - Network";
+        const server = frm.doc.connection_type === label_printing.SERVER_CONNECTION;
+        const network = server || frm.doc.connection_type === "Browser Print - Network";
         frm.toggle_display("ip_address", network);
         frm.toggle_display("port", network);
         frm.toggle_display("browser_print_name", !network);
+        // Zebra Browser Print only drives Zebra printers; other languages need the server connection.
+        if (!server && frm.doc.printer_language && frm.doc.printer_language !== "ZPL") {
+            frappe.show_alert({message: __("{0} printers are printed by the server: set Connection Type to Network - Direct from Server.", [frm.doc.printer_language]), indicator: "orange"});
+        }
     }
 });
 
@@ -47,6 +54,9 @@ label_printing.show_printer_status = async function(frm) {
     const name = frm.doc.name;
     const set = (text, color) => { if (frm.doc.name === name) frm.dashboard.set_headline_alert(frappe.utils.escape_html(text), color); };
     if (!frm.doc.enabled) return set(__("This printer is disabled."), "gray");
+    if (frm.doc.connection_type === label_printing.SERVER_CONNECTION) {
+        return set(__("Printed by the ERPNext server at {0}:{1} ({2}). Use Test Print to check the server can reach it.", [frm.doc.ip_address || "?", cint(frm.doc.port) || 9100, frm.doc.printer_language || "ZPL"]), "blue");
+    }
     try {
         const device = await label_printing.browser_print.resolve_device(frm.doc);
         set(__("Connected on this workstation: {0}", [device.name || device.uid]), "green");

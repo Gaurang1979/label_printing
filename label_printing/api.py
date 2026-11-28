@@ -52,9 +52,11 @@ def get_doctype_fields(doctype=None, child_doctype=None):
         return []
     meta = frappe.get_meta(doctype)
     fields = [
-        {'value': f.fieldname, 'fieldname': f.fieldname, 'label': f.label or f.fieldname, 'fieldtype': f.fieldtype}
+        {'value': f.fieldname, 'fieldname': f.fieldname, 'label': f.label or f.fieldname, 'fieldtype': f.fieldtype,
+         # for Link fields: the linked DocType, so the designer can offer its fields too ({customer.tax_id})
+         'options': f.options if f.fieldtype == 'Link' else None}
         for f in meta.fields
-        if f.fieldname and f.fieldtype not in {'Section Break', 'Column Break', 'Tab Break', 'HTML'}
+        if f.fieldname and f.fieldtype not in {'Section Break', 'Column Break', 'Tab Break', 'HTML', 'Table', 'Table MultiSelect', 'Button', 'Password'}
     ]
     fields.sort(key=lambda f: (f['label'] or '').lower())
     return fields
@@ -128,7 +130,9 @@ def get_template_filter_fields(template):
     if not template:
         return []
     tpl = frappe.get_doc('Label Template', template)
-    fieldnames = sorted({o.fieldname for o in tpl.objects if o.fieldname})
+    from .layout import object_fields
+
+    fieldnames = sorted({f for o in tpl.objects for f in object_fields(o)})
     if not fieldnames:
         return []
     result = []

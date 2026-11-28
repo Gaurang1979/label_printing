@@ -65,6 +65,22 @@ label_printing.execute_job_by_name = async function(job_name, frm=null, opts={})
 
     const printer = await frappe.call({method:"label_printing.api.get_printer", args:{printer:job.printer}}).then(r=>r.message);
 
+    // Network printers are driven by the server: it renders and sends every
+    // pending label itself and reports back.
+    if (printer && printer.connection_type === label_printing.SERVER_CONNECTION) {
+        try {
+            const out = await frappe.call({method:"label_printing.print_api.print_job_on_server", args:{job:job.name}}).then(r=>r.message) || {};
+            result.printed = out.printed || 0; result.failed = out.failed || 0;
+            for (let n = 0; n < result.printed; n++) if (opts.on_progress) opts.on_progress();
+            if (out.error) fail(__("Printing stopped"), __("{0} of {1} label(s) printed, then: {2} Fix the printer and use Print / Resume on Label Print Job {3} to continue.", [result.printed, rows.length, out.error, job.name]));
+        } catch (e) {
+            fail(__("Printing failed"), (e && e.message) || __("The server could not print Label Print Job {0}.", [job.name]));
+        }
+        if (frm) await frm.reload_doc();
+        else if (!result.error) frappe.show_alert({message:__("{0} label(s) sent to {1}", [result.printed, printer.printer_name || job.printer]), indicator:"green"});
+        return result;
+    }
+
     // Find the device BEFORE touching any label, so "Browser Print isn't
     // running" / "printer name is wrong" is one clear message and leaves
     // the job untouched (still resumable) rather than marking labels failed.
@@ -109,8 +125,17 @@ label_printing.execute_job_by_name = async function(job_name, frm=null, opts={})
 // Sends one small test label straight to a Manage Printer's device. Used by
 // Manage Printer > Diagnostics > Test Print to prove the whole chain
 // (browser -> Zebra Browser Print -> printer) independent of any template.
+label_printing.SERVER_CONNECTION = "Network - Direct from Server";
+
 label_printing.test_print = async function(printer) {
     const bp = label_printing.browser_print;
+    if (printer && printer.connection_type === label_printing.SERVER_CONNECTION) {
+        try {
+            await frappe.call({method:"label_printing.print_api.test_print_on_server", args:{printer:printer.name}});
+            frappe.msgprint({title:__("Test Print"), indicator:"green", message:__("Test label sent by the server to {0}:{1}.", [frappe.utils.escape_html(printer.ip_address || ""), cint(printer.port) || 9100])});
+        } catch (e) { /* the server's own error message is already shown */ }
+        return;
+    }
     try {
         const device = await bp.resolve_device(printer);
         const stamp = frappe.datetime.now_datetime();
@@ -221,7 +246,7 @@ label_printing.preview_pending = async function(frm) {
     const row = (frm.doc.items || []).find(r => ["Pending","Failed","Paused"].includes(r.status));
     if (!row) return frappe.msgprint(__("There are no pending labels."));
     const r = await frappe.call({method:"label_printing.print_api.get_label_zpl", args:{job:frm.doc.name, serial_no:row.serial_no, row_name:row.name}});
-    const d = new frappe.ui.Dialog({title:__("ZPL Preview - {0}",[row.serial_no]), fields:[{fieldname:"zpl",fieldtype:"Code",options:"Text",read_only:1}], primary_action_label:__("Close"), primary_action(){d.hide();}});
+    const d = new frappe.ui.Dialog({title:__("Printer code - {0}",[row.serial_no]), fields:[{fieldname:"zpl",fieldtype:"Code",options:"Text",read_only:1}], primary_action_label:__("Close"), primary_action(){d.hide();}});
     d.set_value("zpl", r.message || ""); d.show();
 };
 

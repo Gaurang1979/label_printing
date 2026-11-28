@@ -10,10 +10,37 @@ def mm_to_dots(mm, dpi=203):
     return round(float(mm or 0) * float(dpi) / 25.4)
 
 
-def text(x, y, value, height=28, font="0", rotation="0", alignment="Left", dpi=203):
-    rotation = {"N":"N","0":"N","R":"R","90":"R","I":"I","180":"I","B":"B","270":"B"}.get(str(rotation), "N")
-    h=max(8,int(height));w=h
-    return f"^FO{mm_to_dots(x,dpi)},{mm_to_dots(y,dpi)}^A{font}{rotation},{h},{w}^FD{esc(value)}^FS"
+ROTATION = {"N":"N","0":"N","R":"R","90":"R","I":"I","180":"I","B":"B","270":"B"}
+
+
+def text(x, y, value, height=28, font="0", rotation="0", alignment="Left", dpi=203,
+         width_mm=0, box_height_mm=0, wrap=False, max_lines=1, inverse=False):
+    """One text object. `height` is the font height in dots at 203 dpi and is
+    scaled to the printer's dpi, so the same template prints the same
+    physical size on a 203 and a 300 dpi printer.
+
+    A field block (^FB) is used when the text wraps or is centred / right
+    aligned inside its box -- plain ^FD has no notion of a box, which is
+    why alignment used to be ignored."""
+    r = ROTATION.get(str(rotation), "N")
+    h = max(8, round(int(height) * float(dpi) / 203))
+    origin = f"^FO{mm_to_dots(x,dpi)},{mm_to_dots(y,dpi)}"
+    out = ""
+    if inverse and width_mm:
+        box_w, box_h = mm_to_dots(width_mm, dpi), max(h, mm_to_dots(box_height_mm, dpi))
+        out += f"{origin}^GB{box_w},{box_h},{min(box_w, box_h)}^FS"
+    value = esc(value)
+    justify = {"Left": "L", "Center": "C", "Right": "R"}.get(alignment or "Left", "L")
+    if (wrap or justify != "L") and width_mm:
+        # inside ^FB: \& is a line break and \\ a literal backslash
+        value = value.replace("\\", "\\\\").replace("\n", "\\&")
+        if justify != "L":
+            value += "\\&"  # without a trailing break the last line is not justified
+        block = f"^FB{mm_to_dots(width_mm,dpi)},{max(1,int(max_lines or 1))},0,{justify},0"
+    else:
+        value = value.replace("\n", " ")
+        block = ""
+    return out + f"{origin}^A{font}{r},{h},{h}{block}{'^FR' if inverse else ''}^FD{value}^FS"
 
 
 def datamatrix(x,y,value,width=10,rotation="0",scale=5,dpi=203):

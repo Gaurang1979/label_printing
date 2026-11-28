@@ -39,21 +39,33 @@ The physical label width and height are deliberately entered by the user because
 
 ## Label Designer
 
-Open **Label Template → Design → Open Designer**.
+Open **Label Template → Label Designer**. The canvas is a true preview: pick a real document in **Preview with a document...** and every object shows that document's values, with real barcodes.
 
-The designer provides a clean two-column workspace with:
+- **Content** is text mixed with fields: `Qty: {qty} {uom}`. Use **Insert Field** (searchable) instead of typing names.
+- **Linked documents**: open a Link field in the picker (›) to use its fields, e.g. `{customer.tax_id}`, `{item_code.barcode}` (up to 3 links deep).
+- **Formats**: `{posting_date|date:dd-MM-yyyy}`, `{qty|number:0}`, `{grand_total|currency}`, `{item_name|upper}`, `{address_display|line:1}`, `{x|trim:20}`; filters can be chained.
+- **Label values**: `{label_no}`, `{label_count}` (e.g. `Carton {label_no} of {label_count}`), `{label_id}`, `{today}`, `{now}`, `{user}`.
+- **Text**: height in mm, alignment, wrap onto several lines with a line limit, shrink to fit, white on black. HTML in address fields is cleaned automatically.
+- **Do not print when empty** on any text or code object.
+- **Layout**: shift-click to select several, drag together, align / space evenly, arrow keys nudge (0.5 mm; Shift 5 mm; Alt 0.1 mm), snap guides to other objects and the label centre, Ctrl+D duplicates, bring to front / send to back, lock.
+- **Images**: upload a logo from the object's properties.
+- **Printer Code** shows the exact ZPL / TSPL; **Test Print** prints the current design (saved or not) with the sample document, without creating a Print Job.
 
-- live label preview
-- ERPNext parent field selection
-- ERPNext child/item field selection
-- Text, DataMatrix, QR Code, Image, Line and Rectangle
-- X/Y/width/height in mm
-- rotation and font size
-- layer order
-- immediate preview while editing
-- layout validation
+Templates made before Content existed keep working unchanged.
 
-For Purchase Receipt, select `Purchase Receipt` and child table `items`. The designer then exposes fields from the Purchase Receipt and Purchase Receipt Item DocTypes.
+## Printers and languages
+
+| Printer | Printer Language | Connection |
+|---|---|---|
+| Zebra | ZPL | Zebra Browser Print (USB / network from the workstation) or Network - Direct from Server |
+| TSC | TSPL | Network - Direct from Server |
+| Honeywell | ZPL, with the printer set to ZPL emulation (ZSim) | Network - Direct from Server |
+
+**Network - Direct from Server** sends labels from the ERPNext server straight to the printer's IP address and port (9100 by default); nothing is installed on the workstation. The server must be able to reach the printer: a cloud-hosted site cannot see a printer on an office network without a VPN or port forward.
+
+TSPL output does not print images yet. Native Honeywell languages (Fingerprint / DP, IPL) are not implemented.
+
+Barcode previews are drawn in the browser by the bundled open-source library bwip-js 4.5.1 (MIT, `public/js/lib`); no label data is sent to any outside service.
 
 ## Print buttons on any DocType
 
