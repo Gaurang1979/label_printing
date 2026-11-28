@@ -18,7 +18,8 @@ frappe.provide('label_printing.browser_print');
 label_printing.browser_print = {
     _base: null,
     _printers: [],
-    TIMEOUT_MS: 6000,
+    TIMEOUT_MS: 6000,        // sending a label
+    DISCOVER_TIMEOUT_MS: 2500, // looking for the agent: four addresses are tried, so keep each short
 
     _candidates() {
         const http = ['http://127.0.0.1:9100', 'http://localhost:9100'];
@@ -29,9 +30,9 @@ label_printing.browser_print = {
         return window.location.protocol === 'https:' ? https.concat(http) : http.concat(https);
     },
 
-    async _fetch(url, options) {
+    async _fetch(url, options, timeout) {
         const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), this.TIMEOUT_MS);
+        const timer = setTimeout(() => controller.abort(), timeout || this.TIMEOUT_MS);
         try {
             const res = await fetch(url, Object.assign({
                 headers: {'Content-Type': 'text/plain;charset=UTF-8'},
@@ -53,7 +54,7 @@ label_printing.browser_print = {
         const bases = this._base ? [this._base] : this._candidates();
         for (const base of bases) {
             try {
-                const res = await this._fetch(`${base}/available`, {method: 'GET'});
+                const res = await this._fetch(`${base}/available`, {method: 'GET'}, this.DISCOVER_TIMEOUT_MS);
                 const data = await res.json().catch(() => ({}));
                 this._base = base;
                 this._printers = (data && data.printer) || [];

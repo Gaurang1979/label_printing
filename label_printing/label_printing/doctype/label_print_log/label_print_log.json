@@ -12,8 +12,8 @@
     {"fieldname":"printer","label":"Printer","fieldtype":"Link","options":"Manage Printer"},
     {"fieldname":"user","label":"User","fieldtype":"Link","options":"User"},
     {"fieldname":"printed_on","label":"Printed On","fieldtype":"Datetime"},
-    {"fieldname":"is_reprint","label":"Reprint","fieldtype":"Check"},
-    {"fieldname":"reprint_reason","label":"Reprint Reason","fieldtype":"Data"}
+    {"fieldname":"is_reprint","label":"Printed Before","fieldtype":"Check"},
+    {"fieldname":"reprint_reason","label":"Reprint Reason","fieldtype":"Data","hidden":1}
   ],
   "permissions":[{"role":"Label Printing User","read":1},{"role":"Label Printing Manager","read":1},{"role":"Label Printing Administrator","read":1},{"role":"System Manager","read":1}]
 }

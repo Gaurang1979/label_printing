@@ -1,3 +1,4 @@
+frappe.provide("label_printing"); // each file may load first; never assume another one created the namespace
 frappe.ui.form.on('Label Template', {
     setup(frm) {
         label_printing.ensure_template_styles();
@@ -79,6 +80,10 @@ label_printing.setup_designer_tab = function(frm) {
     if (!field) return;
     if (frm.__lp_designer_mounted_for === frm.doc.name && frm.__lp_designer_handle && field.$wrapper.find('.lp-designer').length) {
         return; // already mounted for this document, and still actually there -- don't reset zoom/undo/selection on every refresh
+    }
+    if (typeof label_printing.mount_designer !== 'function' || typeof label_printing.element_node !== 'function' || typeof label_printing.fetch_layout !== 'function') {
+        field.$wrapper.html(`<div class="lp-designer-message" style="text-align:left">${__('The label designer could not start because this site is serving old scripts. On the server run: bench clear-cache, bench build --app label_printing, bench restart - then press Ctrl+Shift+R here.')}</div>`);
+        return;
     }
     frm.__lp_designer_mounted_for = frm.doc.name;
     try {

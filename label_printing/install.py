@@ -24,42 +24,16 @@ def remove_orphaned_designer_page():
         frappe.log_error(frappe.get_traceback(), 'Label Printing: could not remove orphaned label-designer page')
 
 
-def ensure_label_printing_workspace():
-    """Ensure a Label Printing workspace record exists, nested under
-    Printing (parent_page='Printing') so it's reachable from Printing's
-    own sidebar rather than as a separate top-level dashboard, and
-    carrying module='Label Printing' -- which is what Frappe's
-    breadcrumbs actually key off to link a document back to a workspace
-    (frappe.boot.module_wise_workspaces, grouped by each workspace's own
-    module field). Without a workspace carrying this module, Label
-    Template / Manage Printer / etc. documents have no breadcrumb to
-    link to at all.
-
-    This deliberately only sets plain fields (title/module/parent_page/
-    public/icon) -- not shortcuts or the content layout JSON. Those are
-    better added the normal way, from Workspace > Edit in the browser
-    (see the app README): Frappe's own drag-and-drop editor is what
-    workspaces are designed to be customized with, and it's more
-    reliable than this code trying to hand-write the same JSON.
-
-    Runs on every migrate so the record (and its module link) survive
-    future ERPNext updates even if something removes it."""
+def remove_legacy_workspace():
+    """Earlier versions created a 'Label Printing' Workspace record from
+    code, nested under Printing. Frappe v16 navigates through the apps
+    screen / dock and its own sidebars instead, and treats a workspace
+    that no app ships as a file as an orphan -- leaving a link that opens
+    an error. The app is reached through its apps-screen entry and the
+    Label Printing home page, so the old record is simply removed."""
     try:
         if frappe.db.exists('Workspace', 'Label Printing'):
-            workspace = frappe.get_doc('Workspace', 'Label Printing')
-        else:
-            workspace = frappe.new_doc('Workspace')
-            workspace.title = 'Label Printing'
-            workspace.label = 'Label Printing'
-            workspace.content = '[{"type":"header","data":{"text":"<span class=\\"h4\\">Label Printing</span>","col":12}}]'
-        workspace.module = 'Label Printing'
-        workspace.parent_page = 'Printing'
-        workspace.public = 1
-        workspace.icon = 'barcode'
-        if workspace.is_new():
-            workspace.insert(ignore_permissions=True)
-        else:
-            workspace.save(ignore_permissions=True)
-        frappe.db.commit()
+            frappe.delete_doc('Workspace', 'Label Printing', ignore_permissions=True, force=True)
+            frappe.db.commit()
     except Exception:
-        frappe.log_error(frappe.get_traceback(), 'Label Printing: could not ensure nested workspace')
+        frappe.log_error(frappe.get_traceback(), 'Label Printing: could not remove the legacy workspace')

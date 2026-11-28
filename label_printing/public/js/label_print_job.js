@@ -1,3 +1,4 @@
+frappe.provide("label_printing"); // each file may load first; never assume another one created the namespace
 // Doctype-specific wiring only. The actual execution logic
 // (label_printing.execute_job_by_name / preview_pending) lives in the
 // globally-loaded label_printing.js.

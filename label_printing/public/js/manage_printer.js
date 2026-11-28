@@ -1,3 +1,4 @@
+frappe.provide("label_printing"); // each file may load first; never assume another one created the namespace
 frappe.ui.form.on("Manage Printer", {
     refresh(frm) {
         frm.trigger("connection_type");

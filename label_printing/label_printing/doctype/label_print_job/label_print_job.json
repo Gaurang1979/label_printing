@@ -14,8 +14,8 @@
     {"fieldname":"printed_labels","allow_on_submit":1,"label":"Printed Labels","fieldtype":"Int","read_only":1},
     {"fieldname":"pending_labels","allow_on_submit":1,"label":"Pending Labels","fieldtype":"Int","read_only":1},
     {"fieldname":"last_completed_serial","allow_on_submit":1,"label":"Last Completed Serial","fieldtype":"Data","read_only":1},
-    {"fieldname":"reprint","label":"Reprint Job","fieldtype":"Check"},
-    {"fieldname":"reprint_reason","label":"Reprint Reason","fieldtype":"Data"},
+    {"fieldname":"reprint","label":"Printed Before","fieldtype":"Check","read_only":1,"description":"Set automatically when a label in this job had already been printed for the document."},
+    {"fieldname":"reprint_reason","label":"Reprint Reason","fieldtype":"Data","hidden":1},
     {"fieldname":"section_items","label":"Serial Labels","fieldtype":"Section Break"},
     {"fieldname":"items","allow_on_submit":1,"label":"Serials","fieldtype":"Table","options":"Label Print Job Item"}
   ],

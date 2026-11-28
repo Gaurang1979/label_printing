@@ -1,0 +1,19 @@
+{
+ "app": "label_printing",
+ "creation": "2026-11-28 12:00:00.000000",
+ "docstatus": 0,
+ "doctype": "Desktop Icon",
+ "hidden": 0,
+ "icon_type": "App",
+ "idx": 0,
+ "label": "Label Printing",
+ "link": "/desk/label-printing-home",
+ "link_type": "External",
+ "logo_url": "/assets/label_printing/images/label-printing-logo.svg",
+ "modified": "2026-11-28 12:00:00.000000",
+ "modified_by": "Administrator",
+ "name": "Label Printing",
+ "owner": "Administrator",
+ "roles": [],
+ "standard": 1
+}
