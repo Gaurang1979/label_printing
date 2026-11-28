@@ -30,12 +30,12 @@ label_printing.print_job = async function(frm,serials,options={}) {
                 __("There is an unfinished print job for this document with this template ({0}). Resume printing the remaining labels instead of starting a new job?", [existing]),
                 () => resolve(true), () => resolve(false)
             ));
-            if (resume) return label_printing.execute_job_by_name(existing, frm);
+            if (resume) return label_printing.execute_job_by_name(existing, frm, {on_progress:options.on_progress});
         }
     }
 
     const job=await new Promise((resolve,reject)=>frappe.call({method:"label_printing.print_api.create_print_job",args:{source_doctype,source_name,template,printer,serials,child_table:options.child_table||null,child_row_idx:row?row.idx:null,reprint:!!options.reprint,reprint_reason:options.reprint_reason||null},callback:r=>r.message?resolve(r.message):reject(new Error(__("Unable to create print job."))),error:reject}));
-    const outcome=await label_printing.execute_job_by_name(job);return Object.assign({job},outcome||{});
+    const outcome=await label_printing.execute_job_by_name(job,null,{on_progress:options.on_progress});return Object.assign({job},outcome||{});
 };
 
 // Sends every Pending/Failed/Paused item in a job through Zebra Browser
@@ -49,7 +49,7 @@ label_printing.print_job = async function(frm,serials,options={}) {
 // Resolves to {printed, failed, error}. Never leaves the caller hanging:
 // every failure path (agent not running, printer not found, send error)
 // is reported to the user and the promise still resolves.
-label_printing.execute_job_by_name = async function(job_name, frm=null) {
+label_printing.execute_job_by_name = async function(job_name, frm=null, opts={}) {
     const bp = label_printing.browser_print;
     const result = {printed: 0, failed: 0, error: null};
     const fail = (title, message) => {
@@ -83,6 +83,7 @@ label_printing.execute_job_by_name = async function(job_name, frm=null) {
             sent = true;
             await frappe.call({method:"label_printing.print_api.mark_printed", args:{job:job.name, serial_no:row.serial_no, row_name:row.name}});
             result.printed++;
+            if (opts.on_progress) opts.on_progress(row.serial_no);
         } catch (e) {
             const message = (e && e.message) || String(e);
             if (sent) {
@@ -143,12 +144,12 @@ label_printing.print_job_pdf = async function(frm,serials,options={}) {
                 __("There is an unfinished print job for this document with this template ({0}). Resume printing the remaining labels instead of starting a new job?", [existing]),
                 () => resolve(true), () => resolve(false)
             ));
-            if (resume) return label_printing.execute_job_pdf_by_name(existing, frm);
+            if (resume) return label_printing.execute_job_pdf_by_name(existing, frm, {on_progress:options.on_progress});
         }
     }
 
     const job=await new Promise((resolve,reject)=>frappe.call({method:"label_printing.print_api.create_print_job",args:{source_doctype,source_name,template,printer,serials,child_table:options.child_table||null,child_row_idx:row?row.idx:null,reprint:!!options.reprint,reprint_reason:options.reprint_reason||null},callback:r=>r.message?resolve(r.message):reject(new Error(__("Unable to create print job."))),error:reject}));
-    const outcome=await label_printing.execute_job_pdf_by_name(job);return Object.assign({job},outcome||{});
+    const outcome=await label_printing.execute_job_pdf_by_name(job,null,{on_progress:options.on_progress});return Object.assign({job},outcome||{});
 };
 
 // Renders a PDF (one page per pending label, sized to the template) for
@@ -159,7 +160,7 @@ label_printing.print_job_pdf = async function(frm,serials,options={}) {
 // callback confirming a browser print dialog actually completed, so --
 // unlike the Zebra path -- the user confirms, and then every label in the
 // PDF is marked printed via the same mark_printed call the Zebra path uses.
-label_printing.execute_job_pdf_by_name = async function(job_name, frm=null) {
+label_printing.execute_job_pdf_by_name = async function(job_name, frm=null, opts={}) {
     const result = {printed: 0, failed: 0, error: null};
     const job = await frappe.call({method:"frappe.client.get", args:{doctype:"Label Print Job", name:job_name}}).then(r=>r.message);
     if (!job) return result;
@@ -207,6 +208,7 @@ label_printing.execute_job_pdf_by_name = async function(job_name, frm=null) {
             try {
                 await frappe.call({method:"label_printing.print_api.mark_printed", args:{job:job_name, serial_no:row.serial_no, row_name:row.name}});
                 result.printed++;
+                if (opts.on_progress) opts.on_progress(row.serial_no);
             } catch (e) { result.error = (e && e.message) || String(e); break; }
         }
     }

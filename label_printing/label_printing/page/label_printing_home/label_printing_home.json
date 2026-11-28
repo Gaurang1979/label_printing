@@ -1,0 +1,15 @@
+{
+  "doctype": "Page",
+  "name": "label-printing-home",
+  "page_name": "label-printing-home",
+  "title": "Label Printing",
+  "module": "Label Printing",
+  "standard": "Yes",
+  "system_page": 0,
+  "roles": [
+    {"role":"Label Printing User"},
+    {"role":"Label Printing Manager"},
+    {"role":"Label Printing Administrator"},
+    {"role":"System Manager"}
+  ]
+}

@@ -277,3 +277,75 @@ def get_child_doctype_info(doctype):
         ],
     }
 
+
+
+OPEN_JOB_STATUSES = ('Queued', 'Printing', 'Paused')
+
+
+def _job_rows(where='', values=None, limit=6):
+    """Print Jobs with label counts taken from the item rows themselves
+    (not the job's cached counter fields), newest first."""
+    return frappe.db.sql(
+        f'''
+        select j.name, j.status, j.source_doctype, j.source_name, j.template, j.printer, j.creation,
+               count(i.name) as total,
+               sum(case when i.status = 'Printed' then 1 else 0 end) as printed,
+               max(case when i.status = 'Failed' then i.error_message else null end) as error
+        from `tabLabel Print Job` j
+        left join `tabLabel Print Job Item` i on i.parent = j.name and i.parenttype = 'Label Print Job'
+        where j.docstatus = 1 {where}
+        group by j.name, j.status, j.source_doctype, j.source_name, j.template, j.printer, j.creation
+        order by j.creation desc
+        limit {frappe.utils.cint(limit) or 6}
+        ''',
+        values or {},
+        as_dict=True,
+    )
+
+
+@frappe.whitelist()
+def get_dashboard_data():
+    """Everything the Label Printing home page shows, in one call."""
+    frappe.only_for(tuple(APP_ROLES))
+    from frappe.utils import add_days, cint, getdate, nowdate
+
+    today = nowdate()
+    start = add_days(today, -13)
+
+    printed_today = frappe.db.count('Label Print Log', {'printed_on': ['>=', today]})
+    active_templates = frappe.db.count('Label Template', {'status': 'Active'})
+
+    open_jobs = _job_rows('and j.status in %(statuses)s', {'statuses': OPEN_JOB_STATUSES}, limit=50)
+    for job in open_jobs:
+        job.total, job.printed = cint(job.total), cint(job.printed)
+    unfinished = [j for j in open_jobs if j.total > j.printed]
+    pending_labels = sum(j.total - j.printed for j in unfinished)
+
+    recent = _job_rows(limit=6)
+    for job in recent:
+        job.total, job.printed = cint(job.total), cint(job.printed)
+
+    counts = {
+        str(getdate(r.day)): cint(r.labels)
+        for r in frappe.db.sql(
+            '''select date(printed_on) as day, count(*) as labels from `tabLabel Print Log`
+               where printed_on >= %s group by date(printed_on)''',
+            start, as_dict=True,
+        )
+        if r.day
+    }
+    days = [str(add_days(start, n)) for n in range(14)]
+
+    default_printer = _get_location_printer()
+    return {
+        'printed_today': printed_today,
+        'pending_labels': pending_labels,
+        'unfinished_jobs': len(unfinished),
+        'active_templates': active_templates,
+        'attention': unfinished[:5],
+        'recent': recent,
+        'daily': {'labels': days, 'values': [counts.get(d, 0) for d in days]},
+        'default_printer': frappe.get_doc('Manage Printer', default_printer).as_dict() if default_printer else None,
+        'printer_count': frappe.db.count('Manage Printer', {'enabled': 1}),
+        'can_manage': bool({'Label Printing Manager', 'Label Printing Administrator', 'System Manager'}.intersection(frappe.get_roles())) or frappe.session.user == 'Administrator',
+    }

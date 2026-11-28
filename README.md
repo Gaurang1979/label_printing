@@ -82,6 +82,10 @@ bench restart
 
 After updating, hard-refresh the browser (Ctrl+Shift+R) so the new JavaScript is loaded.
 
+## Home page
+
+**Label Printing** on the Apps screen / app switcher opens the home page (`/desk/label-printing-home`): Zebra Browser Print status for this workstation, labels printed today, pending labels, unfinished jobs with a **Resume** button, a 14-day chart, recent jobs and shortcuts to Print Labels, Templates, Printers and the Print Log.
+
 ## Printing: Zebra or PDF
 
 Every print action offers two outputs:

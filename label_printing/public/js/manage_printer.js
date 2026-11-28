@@ -1,6 +1,8 @@
 frappe.ui.form.on("Manage Printer", {
     refresh(frm) {
         if (frm.is_new()) return;
+        frm.add_custom_button(__("Test Print"), () => label_printing.test_print(frm.doc)).removeClass("btn-default").addClass("btn-primary");
+        label_printing.show_printer_status(frm);
         frm.add_custom_button(__("Discover Printers"), () => {
             label_printing.browser_print.discover(devices => {
                 if (!(devices || []).length) return frappe.msgprint({title:__("Browser Print Devices"),message:__("Zebra Browser Print is running, but it found no printers. Check that the printer is switched on and connected.")});
@@ -14,7 +16,6 @@ frappe.ui.form.on("Manage Printer", {
                 d.show();
             });
         }, __("Diagnostics"));
-        frm.add_custom_button(__("Test Print"), () => label_printing.test_print(frm.doc), __("Diagnostics"));
         frm.add_custom_button(__("Configuration Check"), () => {
             frappe.call({method:"label_printing.api.get_printer",args:{printer:frm.doc.name},callback:r=>{
                 if(r.message) frappe.msgprint({title:__("Printer Configuration"),message:`<pre>${frappe.utils.escape_html(JSON.stringify(r.message,null,2))}</pre>`});
@@ -39,3 +40,17 @@ frappe.ui.form.on("Manage Printer", {
         frm.toggle_display("browser_print_name", !network);
     }
 });
+
+// Connection badge at the top of the form: is Zebra Browser Print reachable
+// from THIS workstation, and can it see this printer?
+label_printing.show_printer_status = async function(frm) {
+    const name = frm.doc.name;
+    const set = (text, color) => { if (frm.doc.name === name) frm.dashboard.set_headline_alert(frappe.utils.escape_html(text), color); };
+    if (!frm.doc.enabled) return set(__("This printer is disabled."), "gray");
+    try {
+        const device = await label_printing.browser_print.resolve_device(frm.doc);
+        set(__("Connected on this workstation: {0}", [device.name || device.uid]), "green");
+    } catch (e) {
+        set((e && e.message) || String(e), "red");
+    }
+};

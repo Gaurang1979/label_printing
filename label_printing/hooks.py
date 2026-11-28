@@ -8,7 +8,7 @@ required_apps = ["frappe", "erpnext"]
 
 # Shows the app on the Apps screen (/apps) and in the app-switcher dropdown.
 app_logo_url = "/assets/label_printing/images/label-printing-logo.svg"
-app_home = "/desk/print-label"  # Frappe v16 desk route
+app_home = "/desk/label-printing-home"  # Frappe v16 desk route
 add_to_apps_screen = [
     {
         "name": app_name,
