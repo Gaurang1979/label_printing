@@ -518,7 +518,12 @@ def as_template(data):
     form's unsaved doc JSON, or a plain dict."""
     if isinstance(data, str):
         data = frappe.parse_json(data)
-    if hasattr(data, 'as_dict'):
+    # Only a real Document is converted. `hasattr(x, 'as_dict')` must not be
+    # used here: parse_json returns frappe._dict, which answers every
+    # attribute lookup (with None for a missing key), so hasattr is always
+    # true and calling the result raised "'NoneType' object is not callable"
+    # -- the error the designer showed when it asked for a preview.
+    if not isinstance(data, dict) and callable(getattr(data, 'as_dict', None)):
         data = data.as_dict()
     template = frappe._dict(data or {})
     template.objects = [frappe._dict(o) for o in (template.get('objects') or [])]
