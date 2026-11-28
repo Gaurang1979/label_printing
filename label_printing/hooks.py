@@ -18,25 +18,33 @@ add_to_apps_screen = [
         "has_permission": "label_printing.api.has_app_permission",
     }
 ]
-# Order matters only for readability: every file creates the namespace itself.
+# Only the three scripts every desk page needs are loaded globally: they add
+# the Labels buttons to other DocTypes' forms and list views. The app's own
+# forms, list views and pages get their scripts through Frappe's DocType /
+# Page mechanism instead (see doctype/*/*.js and page/*/*.js).
+#
+# /assets files are cached by browsers for a long time, so each URL carries
+# the newest modification time of the app's scripts: after an update (and
+# clear-cache / restart) the URL changes and the browser must fetch it again.
+import os as _os
+
+
+def _script_version():
+    folder = _os.path.join(_os.path.dirname(__file__), "public", "js")
+    try:
+        return str(int(max(_os.path.getmtime(_os.path.join(folder, f)) for f in _os.listdir(folder) if f.endswith(".js"))))
+    except Exception:
+        return "1"
+
+
+_v = _script_version()
 app_include_js = [
-    "/assets/label_printing/js/label_printing.js",
-    "/assets/label_printing/js/browser_print.js",
-    "/assets/label_printing/js/label_render.js",
-    "/assets/label_printing/js/label_designer_core.js",
-    "/assets/label_printing/js/label_template.js",
-    "/assets/label_printing/js/label_print_job.js",
-    "/assets/label_printing/js/manage_printer.js",
+    f"/assets/label_printing/js/label_printing.js?v={_v}",
+    f"/assets/label_printing/js/browser_print.js?v={_v}",
+    f"/assets/label_printing/js/label_render.js?v={_v}",
 ]
 after_install = "label_printing.install.after_install"
 after_migrate = ["label_printing.install.remove_orphaned_designer_page", "label_printing.install.remove_legacy_workspace"]
-
-doctype_list_js = {
-    "Label Template": "public/js/label_printing_list.js",
-    "Manage Printer": "public/js/label_printing_list.js",
-    "Label Print Job": "public/js/label_printing_list.js",
-    "Label Print Log": "public/js/label_printing_list.js",
-}
 
 # Auto-print on submit (see auto_print.py). The "*" handler returns at once
 # unless an Active template with auto-print exists for that DocType.

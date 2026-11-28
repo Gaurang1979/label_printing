@@ -7,7 +7,8 @@ class LabelPrintJob(Document):
         self.total_labels = len(self.items or [])
         self.printed_labels = len([r for r in (self.items or []) if r.status == "Printed"])
         self.pending_labels = self.total_labels - self.printed_labels
-        if self.template:
+        if self.template and not self.template_version:
+            # set once: a job keeps printing the template version it was created with
             self.template_version = frappe.db.get_value("Label Template", self.template, "version") or 1
 
     def before_submit(self):

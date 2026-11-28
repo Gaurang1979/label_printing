@@ -1,5 +1,5 @@
 {
-  "doctype":"DocType","name":"Label Print Log","module":"Label Printing","custom":1,"autoname":"format:LPL-{YYYY}-{#####}",
+  "doctype":"DocType","name":"Label Print Log","module":"Label Printing","custom":0,"autoname":"format:LPL-{YYYY}-{#####}",
   "field_order":["print_job","source_doctype","source_name","serial_no","template","template_version","column_1","printer","user","printed_on","is_reprint","reprint_reason"],
   "fields":[
     {"fieldname":"print_job","label":"Print Job","fieldtype":"Link","options":"Label Print Job","reqd":1,"in_list_view":1},

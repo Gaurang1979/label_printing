@@ -26,7 +26,7 @@ TEMPLATE_KEYS = ('label_width_mm', 'label_height_mm', 'page_format', 'sheet_rows
                  'sheet_width_mm', 'sheet_height_mm', 'number_of_ups', 'orientation', 'media_type', 'vertical_gap_mm',
                  'horizontal_gap_mm', 'source_doctype', 'source_child_doctype', 'source_child_table')
 OBJECT_KEYS = ('object_type', 'content', 'fieldname', 'fixed_text', 'barcode_type', 'font', 'font_size', 'alignment', 'wrap',
-               'max_lines', 'shrink_to_fit', 'inverse', 'hide_if_empty', 'show_text', 'print_condition', 'gs1', 'table_field',
+               'max_lines', 'shrink_to_fit', 'inverse', 'hide_if_empty', 'show_text', 'print_condition', 'table_field',
                'x_mm', 'y_mm', 'width_mm', 'height_mm', 'rotation', 'data_matrix_scale', 'image_url', 'image_fit', 'z_index', 'locked')
 
 

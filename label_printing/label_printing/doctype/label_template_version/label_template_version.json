@@ -2,7 +2,7 @@
  "doctype": "DocType",
  "name": "Label Template Version",
  "module": "Label Printing",
- "custom": 1,
+ "custom":0,
  "autoname": "hash",
  "title_field": "template",
  "field_order": [

@@ -1,105 +1,73 @@
-import json
-
 import frappe
+from frappe import _
 from frappe.model.document import Document
+from frappe.utils import cint, flt
 
 from label_printing.layout import object_content, object_fields
 
 
 class LabelTemplate(Document):
+    """Approval and version history live in label_printing.governance
+    (hooked through doc_events). This controller checks the template
+    itself: lightly while it is being designed, strictly once it is
+    Active -- an Active template is what prints."""
+
     def validate(self):
-        self._bump_version_if_layout_changed()
-
         if not self.printer:
-            frappe.throw("Select a printer for this template.")
+            frappe.throw(_("Select a printer for this template."))
+        if flt(self.label_width_mm) <= 0 or flt(self.label_height_mm) <= 0:
+            frappe.throw(_("Enter the physical Label Width and Label Height for this template."))
+        self.number_of_ups = max(1, cint(self.number_of_ups) or 1)
+        self._set_child_table_field()
+        if self.status == "Active":
+            self._validate_for_printing()
 
+    def _set_child_table_field(self):
+        """Child Table Fieldname follows the chosen child DocType."""
+        if not self.source_child_doctype:
+            self.source_child_table = None
+            return
+        table = next(
+            (f.fieldname for f in frappe.get_meta(self.source_doctype).fields
+             if f.fieldtype == "Table" and f.options == self.source_child_doctype),
+            None,
+        )
+        if not table:
+            frappe.throw(_("{0} is not a child table of {1}.").format(self.source_child_doctype, self.source_doctype))
+        self.source_child_table = table
+
+    def _validate_for_printing(self):
         printer = frappe.get_doc("Manage Printer", self.printer)
         if not printer.enabled:
-            frappe.throw("The selected printer is disabled.")
-
-        if not self.label_width_mm or not self.label_height_mm or self.label_width_mm <= 0 or self.label_height_mm <= 0:
-            frappe.throw("Enter the physical Label Width and Label Height for this template.")
+            frappe.throw(_("Printer {0} is disabled.").format(self.printer))
         if (self.get("page_format") or "Roll") == "Roll":
             # a multi-column roll must fit the print head as a whole row
-            cols = max(1, frappe.utils.cint(self.number_of_ups) or 1)
-            row_width = cols * self.label_width_mm + (cols - 1) * frappe.utils.flt(self.horizontal_gap_mm)
-            if printer.maximum_print_width_mm and row_width > printer.maximum_print_width_mm + 0.01:
-                frappe.throw(
-                    f"The label row is {row_width:g} mm wide ({cols} across), more than {printer.printer_name}'s maximum printable width of {printer.maximum_print_width_mm} mm."
-                )
+            row_width = self.number_of_ups * flt(self.label_width_mm) + (self.number_of_ups - 1) * flt(self.horizontal_gap_mm)
+            if flt(printer.maximum_print_width_mm) and row_width > flt(printer.maximum_print_width_mm) + 0.01:
+                frappe.throw(_("The label row is {0} mm wide ({1} across), more than printer {2} can print ({3} mm).").format(
+                    round(row_width, 1), self.number_of_ups, self.printer, printer.maximum_print_width_mm))
         if not self.objects:
-            frappe.throw("Add at least one label object before saving the template.")
+            frappe.throw(_("Add at least one object in the Label Designer before making the template Active."))
 
-        child_fields = set()
-        if self.source_child_table:
-            meta = frappe.get_meta(self.source_doctype)
-            table_field = meta.get_field(self.source_child_table)
-            if not table_field or table_field.fieldtype != "Table":
-                frappe.throw("Item / Child Table must be a Table field in the selected ERPNext DocType.")
-            child_meta = frappe.get_meta(table_field.options)
-            child_fields = {f.fieldname for f in child_meta.fields if f.fieldname}
-
-        parent_fields = {f.fieldname for f in frappe.get_meta(self.source_doctype).fields if f.fieldname} | {"name"}
-
+        fields = {f.fieldname for f in frappe.get_meta(self.source_doctype).fields if f.fieldname} | {"name"}
+        if self.source_child_doctype:
+            fields |= {f.fieldname for f in frappe.get_meta(self.source_child_doctype).fields if f.fieldname}
         for row in self.objects:
-            if row.x_mm < 0 or row.y_mm < 0:
-                frappe.throw(f"Object {row.idx}: X/Y cannot be negative.")
-            if row.width_mm < 0 or row.height_mm < 0:
-                frappe.throw(f"Object {row.idx}: width/height cannot be negative.")
-            if row.x_mm + (row.width_mm or 0) > self.label_width_mm:
-                frappe.throw(f"Object {row.idx} exceeds label width.")
-            if row.y_mm + (row.height_mm or 0) > self.label_height_mm:
-                frappe.throw(f"Object {row.idx} exceeds label height.")
             if row.object_type not in ("Line", "Rectangle", "Image", "Table") and not object_content(row):
-                frappe.throw(f"Object {row.idx}: enter some content (text and/or a field).")
+                frappe.throw(_("Object {0} ({1}) has no content.").format(row.idx, row.object_type))
             for fieldname in object_fields(row):
-                if fieldname not in parent_fields and fieldname not in child_fields:
-                    frappe.throw(f"Object {row.idx}: field '{fieldname}' is not available in the selected DocType.")
+                if fieldname not in fields:
+                    frappe.throw(_("Object {0}: field '{1}' does not exist on {2}.").format(row.idx, fieldname, self.source_doctype))
+            if flt(row.x_mm) < 0 or flt(row.y_mm) < 0 or flt(row.x_mm) >= flt(self.label_width_mm) or flt(row.y_mm) >= flt(self.label_height_mm):
+                frappe.throw(_("Object {0} starts outside the label.").format(row.idx))
 
-        if self.status == "Active" and self.print_button_label:
+        if self.print_button_label:
             clash = frappe.db.get_all(
                 "Label Template",
-                filters={
-                    "source_doctype": self.source_doctype,
-                    "status": "Active",
-                    "name": ["!=", self.name],
-                },
+                filters={"source_doctype": self.source_doctype, "status": "Active", "name": ["!=", self.name]},
                 fields=["name", "print_button_label", "template_name"],
             )
-            for row in clash:
-                effective_label = row.print_button_label or row.template_name
-                if effective_label == self.print_button_label:
-                    frappe.throw(
-                        f"Template {row.name} for {self.source_doctype} already uses the button label \"{self.print_button_label}\". "
-                        "Multiple active templates are allowed per DocType, but each needs a distinct button label."
-                    )
-
-    def _bump_version_if_layout_changed(self):
-        """Increment Version whenever the physical layout changes, so a Label
-        Print Job / Label Print Log always records exactly which version of
-        the template produced a given label (needed to reprint a damaged
-        label against the layout it actually used)."""
-        if self.is_new():
-            self.version = 1
-            return
-        before = self.get_doc_before_save()
-        if not before:
-            return
-        if self._layout_signature(before) != self._layout_signature(self):
-            self.version = frappe.utils.cint(before.version or 1) + 1
-
-    @staticmethod
-    def _layout_signature(doc):
-        objects = [
-            (
-                o.object_type, o.get('content'), o.fieldname, o.fixed_text, o.barcode_type,
-                o.get('wrap'), o.get('max_lines'), o.get('shrink_to_fit'), o.get('inverse'), o.get('hide_if_empty'), o.get('show_text'),
-                o.x_mm, o.y_mm, o.width_mm, o.height_mm, o.rotation,
-                o.font_size, o.alignment, o.data_matrix_scale, o.image_url, o.z_index,
-            )
-            for o in (doc.objects or [])
-        ]
-        return json.dumps(
-            [doc.label_width_mm, doc.label_height_mm, doc.orientation, doc.number_of_ups, objects],
-            default=str,
-        )
+            for other in clash:
+                if (other.print_button_label or other.template_name) == self.print_button_label:
+                    frappe.throw(_("Template {0} already uses the button label \"{1}\" for {2}. Give each Active template its own button label.").format(
+                        other.name, self.print_button_label, self.source_doctype))

@@ -21,7 +21,7 @@ label_printing.OBJECT_PALETTE = [
     { type: 'Text', label: 'Counter', preset: { content: 'Carton {label_no} of {label_count}', width_mm: 45 } },
     { type: 'Text', label: 'Date', preset: { content: '{today}', width_mm: 25 } },
 ];
-label_printing.BARCODE_TYPES = ['Code 128', 'GS1-128', 'Code 39', 'Code 93', 'EAN-8', 'EAN-13', 'UPC-A', 'UPC-E', 'ITF', 'Codabar', 'GS1 DataBar'];
+label_printing.BARCODE_TYPES = ['Code 128', 'Code 39', 'Code 93', 'EAN-8', 'EAN-13', 'UPC-A', 'UPC-E', 'ITF', 'Codabar'];
 label_printing.SPECIAL_FIELDS = [
     { value: 'label_no', label: 'Label number (1, 2, 3...)' },
     { value: 'label_count', label: 'Labels in this print' },
@@ -205,7 +205,7 @@ label_printing.mount_designer = function ($container, opts) {
 
     // ---- server-resolved preview -----------------------------------------------
     function template_payload() {
-        const keys = ['object_type', 'content', 'fieldname', 'fixed_text', 'barcode_type', 'font_size', 'alignment', 'wrap', 'max_lines', 'shrink_to_fit', 'inverse', 'hide_if_empty', 'show_text', 'print_condition', 'gs1', 'table_field', 'x_mm', 'y_mm', 'width_mm', 'height_mm', 'rotation', 'data_matrix_scale', 'image_url', 'z_index'];
+        const keys = ['object_type', 'content', 'fieldname', 'fixed_text', 'barcode_type', 'font_size', 'alignment', 'wrap', 'max_lines', 'shrink_to_fit', 'inverse', 'hide_if_empty', 'show_text', 'print_condition', 'table_field', 'x_mm', 'y_mm', 'width_mm', 'height_mm', 'rotation', 'data_matrix_scale', 'image_url', 'z_index'];
         return {
             label_width_mm: doc.label_width_mm, label_height_mm: doc.label_height_mm, media_type: doc.media_type, vertical_gap_mm: doc.vertical_gap_mm,
             source_doctype: doc.source_doctype, source_child_table: doc.source_child_table, printer: doc.printer,
@@ -243,7 +243,7 @@ label_printing.mount_designer = function ($container, opts) {
             max_lines: (r && r.max_lines) || cint(o.max_lines) || 1,
         };
         if (o.object_type === 'Text') el.text = r ? r.text : content_of(o);
-        else if (is_code(o)) { el.value = r ? r.value : 'SAMPLE-0001'; if (r) { el.gs1 = r.gs1; el.error = r.error; } }
+        else if (is_code(o)) { el.value = r ? r.value : 'SAMPLE-0001'; if (r) el.error = r.error; }
         return el;
     }
 
@@ -623,7 +623,7 @@ label_printing.mount_designer = function ($container, opts) {
 
     // ---- properties -----------------------------------------------------------------------
     const NUMERIC = ['x_mm', 'y_mm', 'width_mm', 'height_mm', 'font_size', 'z_index', 'max_lines', 'data_matrix_scale'];
-    const CONTENT_PROPS = ['content', 'object_type', 'barcode_type', 'font_mm', 'wrap', 'max_lines', 'shrink_to_fit', 'hide_if_empty', 'width_mm', 'height_mm', 'data_matrix_scale', 'show_text', 'print_condition', 'gs1', 'table_field', 'x_mm', 'y_mm'];
+    const CONTENT_PROPS = ['content', 'object_type', 'barcode_type', 'font_mm', 'wrap', 'max_lines', 'shrink_to_fit', 'hide_if_empty', 'width_mm', 'height_mm', 'data_matrix_scale', 'show_text', 'print_condition', 'table_field', 'x_mm', 'y_mm'];
     const options_html = (list, current) => list.map(x => `<option value="${esc(x)}" ${String(x) === String(current) ? 'selected' : ''}>${esc(__(x))}</option>`).join('');
     const check = (p, label, o) => `<label class="lp-check"><input type="checkbox" data-p="${p}" ${cint(o[p]) ? 'checked' : ''}> ${label}</label>`;
     const num = (p, label, value, step) => `<div class="lp-field"><label>${label}</label><input type="number" step="${step || 0.1}" data-p="${p}" data-live="1" value="${value}"></div>`;
@@ -682,10 +682,6 @@ label_printing.mount_designer = function ($container, opts) {
         if (o.object_type === 'Barcode') {
             b.append(`<div class="lp-field"><label>${__('Barcode type')}</label><select data-p="barcode_type">${options_html(label_printing.BARCODE_TYPES, o.barcode_type || 'Code 128')}</select></div>`);
             b.append(check('show_text', __('Show the value under the bars'), Object.assign({}, o, { show_text: o.show_text == null ? 1 : o.show_text })));
-        }
-        if (o.object_type === 'DataMatrix') b.append(check('gs1', __('GS1 DataMatrix'), o));
-        if ((o.object_type === 'Barcode' && o.barcode_type === 'GS1-128') || (o.object_type === 'DataMatrix' && cint(o.gs1))) {
-            b.append(`<div class="lp-muted" style="margin-bottom:8px">${__('Write the identifiers in brackets, e.g. (01){barcode}(10){batch_no}(17){expiry_date}. For a pallet: (00){sscc}. Check digits and dates are verified before printing.')}</div>`);
         }
         if (['QR Code', 'DataMatrix', 'Aztec'].includes(o.object_type)) {
             b.append(num('data_matrix_scale', __('Module size (dots, 1-10) - sets the printed size'), cint(o.data_matrix_scale) || 4, 1));

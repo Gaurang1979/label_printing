@@ -2,7 +2,7 @@
   "doctype": "DocType",
   "name": "Manage Printer",
   "module": "Label Printing",
-  "custom": 1,
+  "custom":0,
   "autoname": "field:printer_name",
   "title_field": "printer_name",
   "field_order": ["printer_name","manufacturer","column_identity","printer_model","enabled","section_location","branch","warehouse","column_location_2","is_default_for_location","section_connection","connection_type","printer_language","browser_print_name","column_connection_2","ip_address","port","section_capability","dpi","maximum_print_width_mm","print_method","column_capability_2","print_speed","darkness","section_calibration","tear_offset","horizontal_offset","column_calibration_2","vertical_offset","label_home_x","column_calibration_3","label_home_y","codepage","section_diagnostics","last_status","column_diagnostics_2","last_status_on"],

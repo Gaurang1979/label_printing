@@ -73,26 +73,6 @@ def barcode(x,y,value,barcode_type="Code 128",height=12,rotation="0",show_text=T
     return f"^FO{mm_to_dots(x,dpi)},{mm_to_dots(y,dpi)}{command}^FD{esc(value)}^FS"
 
 
-def gs1_128(x, y, value, height=12, rotation="0", show_text=True, dpi=203):
-    """GS1-128. `value` is the element string with bracketed AIs; in ^BC
-    mode D (UCC/EAN) the printer inserts the FNC1 characters itself and
-    prints the brackets in the human-readable line."""
-    r = ROTATION.get(str(rotation), "N")
-    h = max(20, mm_to_dots(height, dpi))
-    return f"^FO{mm_to_dots(x,dpi)},{mm_to_dots(y,dpi)}^BC{r},{h},{'Y' if show_text else 'N'},N,N,D^FD{esc(value)}^FS"
-
-
-def gs1_datamatrix(x, y, parts, rotation="0", scale=5, dpi=203):
-    """GS1 DataMatrix: FNC1 is sent as the escape sequence _1 (the escape
-    character is set to '_' in ^BX), at the start and after every
-    variable-length element that is not the last."""
-    from .gs1 import element_string
-
-    r = ROTATION.get(str(rotation), "N")
-    data = element_string([(ai, esc(value).replace("_", "__")) for ai, value in parts], "_1")
-    return f"^FO{mm_to_dots(x,dpi)},{mm_to_dots(y,dpi)}^BX{r},{max(1,int(scale))},200,,,,_^FD{data}^FS"
-
-
 def pdf417(x,y,value,width=10,height=18,rotation="0",dpi=203):
     r={"0":"N","90":"R","180":"I","270":"B"}.get(str(rotation),"N")
     return f"^FO{mm_to_dots(x,dpi)},{mm_to_dots(y,dpi)}^B7{r},{mm_to_dots(height,dpi)},10,5,2^FD{esc(value)}^FS"

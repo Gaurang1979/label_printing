@@ -1,3 +1,8 @@
+// The shared scripts are embedded from source so this page never depends on cached /assets files.
+{% include "label_printing/public/js/label_printing.js" %}
+{% include "label_printing/public/js/browser_print.js" %}
+{% include "label_printing/public/js/label_render.js" %}
+
 // Print Label tool.
 //
 // Layout: choices on the left (document type, label, document), a live
