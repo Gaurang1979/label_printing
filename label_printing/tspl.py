@@ -17,7 +17,7 @@ def quote(value):
 
 
 BARCODE_TYPES = {
-    'Code 128': '128', 'GS1-128': 'EAN128', 'Code 39': '39', 'Code 93': '93',
+    'Code 128': '128', 'GS1-128': '128', 'Code 39': '39', 'Code 93': '93',
     'EAN-8': 'EAN8', 'EAN-13': 'EAN13', 'UPC-A': 'UPCA', 'UPC-E': 'UPCE',
     'ITF': '25', 'Codabar': 'CODA',
 }
@@ -57,11 +57,6 @@ def render(template, elements, printer):
                 out.append(f'TEXT {x},{y},"0",{rotation},{points},{points},{quote(el["text"])}')
             if el.get('inverse') and el['w']:
                 out.append(f"REVERSE {x},{y},{dots(el['w'], dpi)},{max(dots(el['h'], dpi), dots(el['font_mm'], dpi))}")
-        elif kind == 'Barcode' and el.get('gs1'):
-            # EAN128 takes the element string without brackets; variable-length
-            # identifiers should be placed last (no separator is inserted here).
-            data = ''.join(ai + value for ai, value in el['gs1_parts'])
-            out.append(f"BARCODE {x},{y},\"EAN128\",{max(20, dots(el['h'] or 12, dpi))},{1 if el.get('show_text') else 0},{rotation},2,4,{quote(data)}")
         elif kind == 'Barcode':
             code = BARCODE_TYPES.get(el.get('barcode_type'), '128')
             out.append(f"BARCODE {x},{y},\"{code}\",{max(20, dots(el['h'] or 12, dpi))},{1 if el.get('show_text') else 0},{rotation},2,4,{quote(el['value'])}")

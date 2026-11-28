@@ -75,14 +75,6 @@ On the **Print Label** page rows without serial numbers show an editable number 
 
 **Label Template list → New from Starter** (also on the home page) creates a Draft template from: shipping label, serial number label, item label, batch label with expiry, or pallet label. Fields that do not exist on your site are left out and listed. **Use a Stock Size** on the template sets common label sizes.
 
-## GS1 barcodes and SSCC
-
-- **GS1-128**: a Barcode object with type GS1-128. **GS1 DataMatrix**: a DataMatrix object with *GS1 DataMatrix* ticked.
-- Write the content with the application identifiers in brackets: `(01){barcode}(10){batch_no}(17){expiry_date}`.
-- Before printing, the value is checked: a GTIN of 8/12/13 digits is padded to 14 and its check digit verified, dates are converted to YYMMDD, fixed-length identifiers are length-checked. An invalid value is shown in red in the designer and **stops that label** instead of printing a bad barcode.
-- **SSCC**: set your GS1 Company Prefix in **Label Printing Settings**, then use `(00){sscc}`. Each label gets the next SSCC once; reprinting the same label reuses it (see **Label SSCC**). Previews never consume a number.
-- PDF output: GS1-128 works (put variable-length identifiers last); GS1 DataMatrix is thermal-only. TSPL GS1 output is basic and should be verified with a scanner.
-
 ## Conditions
 
 - **Print only when** on any object, and **Use This Template Only When** on a template (so two templates can serve different cases of one DocType).
@@ -119,6 +111,19 @@ Set these under **Physical Label / Media** on the template (or pick a preset wit
 - **A4 / Letter / custom sheet** - Media = A4 Sheet (etc.), **Labels Across**, **Rows per Sheet**, the sheet's left and top margins and the gaps. Sheets print as **PDF only**; when printing you can choose the **start position** to use up a partly used sheet. In the print dialog use 100% / Actual size with no "fit to page".
 
 Sheet margins differ between brands, so the presets are starting points: print one page on plain paper, hold it against a label sheet, and adjust the margins and gaps.
+
+## How the app's scripts reach the browser
+
+All DocTypes in this app are standard (not "custom") DocTypes. That matters: Frappe ignores a custom DocType's form script, list script and Python controller, which is why earlier versions loaded everything through global `/assets` files that browsers cache for a long time.
+
+- **Forms and list views** (Label Template, Manage Printer, Label Print Job, ...) get their script from the file next to the DocType (`doctype/<name>/<name>.js`, `<name>_list.js`), which Frappe serves with the DocType itself.
+- **Pages** (Label Printing home, Print Labels) carry their script in `page/<name>/<name>.js`.
+- Both embed the shared scripts in `public/js` from source, so nothing depends on cached `/assets` copies. After an update, `bench migrate` (or `clear-cache`) is what delivers the new scripts.
+- Only three small scripts are loaded on every desk page, to add the **Labels** buttons on other DocTypes' forms and list views; their URLs change whenever the files change.
+
+## Navigation (Frappe v16)
+
+The app ships a **Sidebar** (`label_printing/sidebar/`): Home, Print Labels, then Setup (Label Templates, Printers, Printer Rules) and History (Print Jobs, Print Log). It also ships a **Dock** entry and a desktop icon, and is listed on the apps screen through `add_to_apps_screen`.
 
 ## Printers and languages
 
@@ -161,7 +166,7 @@ bench restart
 
 After updating, hard-refresh the browser (Ctrl+Shift+R) so the new JavaScript is loaded. `clear-cache`, `build` and `restart` must all run even if `migrate` stops on another app's error: without them the site keeps serving the old scripts and settings, and the app's pages say so.
 
-On Frappe v16 the app appears on the apps screen and app switcher through `add_to_apps_screen`, and on the icon desktop through `label_printing/desktop_icon/label_printing.json`. No Workspace record is created any more.
+No Workspace record is created any more; an old one is removed during migrate.
 
 ## Home page
 

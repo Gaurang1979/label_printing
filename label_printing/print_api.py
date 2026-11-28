@@ -4,7 +4,7 @@ from frappe import _
 from frappe.utils import cint, flt
 from . import tspl
 from .layout import LabelContext, as_template, media_layout, offset_elements, resolve_template
-from .zpl import label_start, label_end, text, barcode, datamatrix, qr, pdf417, aztec, line, rectangle, graphic, gs1_128, gs1_datamatrix
+from .zpl import label_start, label_end, text, barcode, datamatrix, qr, pdf417, aztec, line, rectangle, graphic
 
 SERVER_CONNECTION = 'Network - Direct from Server'
 
@@ -68,10 +68,6 @@ def render_zpl(template, elements, printer_doc):
         if kind == 'Text':
             zpl.append(text(x, y, el['text'], el['font'], '0', rotation, el['align'], dpi,
                             width_mm=el['w'], box_height_mm=el['h'], wrap=el['wrap'], max_lines=el['max_lines'], inverse=el['inverse']))
-        elif kind == 'DataMatrix' and el.get('gs1'):
-            zpl.append(gs1_datamatrix(x, y, el['gs1_parts'], rotation, el['scale'] or 5, dpi))
-        elif kind == 'Barcode' and el.get('gs1'):
-            zpl.append(gs1_128(x, y, el['value'], el['h'] or 12, rotation, el['show_text'], dpi))
         elif kind == 'DataMatrix':
             zpl.append(datamatrix(x, y, el['value'], el['w'] or 10, rotation, el['scale'] or 5, dpi))
         elif kind == 'QR Code':
@@ -102,8 +98,7 @@ def render_elements(template, elements, printer_doc):
 
 
 def render_label(template, parent, row=None, serial_no=None, printer=None, label_no=1, label_count=1, for_print=False):
-    """for_print: a real label -- unique numbers (SSCC) may be drawn and an
-    invalid GS1 value stops the label instead of printing a bad barcode."""
+    """for_print: a real label rather than a preview."""
     printer_doc = frappe.get_doc('Manage Printer', printer or template.printer)
     ctx = LabelContext(parent, row, serial_no, label_no, label_count, allocate=for_print)
     return render_elements(template, resolve_template(template, ctx, strict=for_print), printer_doc)

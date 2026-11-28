@@ -2,7 +2,7 @@
  "doctype": "DocType",
  "name": "Label Printer Rule",
  "module": "Label Printing",
- "custom": 1,
+ "custom":0,
  "autoname": "format:LPR-{#####}",
  "title_field": "printer",
  "field_order": [

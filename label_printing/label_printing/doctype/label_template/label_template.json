@@ -2,7 +2,7 @@
   "doctype":"DocType",
   "name":"Label Template",
   "module":"Label Printing",
-  "custom":1,
+  "custom":0,
   "autoname":"field:template_name",
   "title_field":"template_name",
   "field_order":["details_tab","template_name","print_button_label","source_doctype","source_child_doctype","source_child_table","column_top_2","printer","status","section_printing","quantity_rule","quantity_field","print_condition","column_printing_2","auto_print_on_submit","approved_by","approved_on","section_label","label_width_mm","label_height_mm","page_format","number_of_ups","sheet_rows","horizontal_gap_mm","vertical_gap_mm","label_pitch_mm","sheet_margin_left_mm","sheet_margin_top_mm","sheet_width_mm","sheet_height_mm","column_label_2","media_type","print_method","orientation","margin_left_mm","margin_right_mm","margin_top_mm","margin_bottom_mm","version","design_tab","designer_embed","section_objects","objects"],

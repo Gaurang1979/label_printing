@@ -2,7 +2,7 @@
 // doctype_list_js in hooks.py). Adds a reliable, code-guaranteed button to
 // the Print Label tool -- not dependent on a workspace shortcut being set
 // up, so it always works regardless of whether that manual step was done.
-['Label Template', 'Manage Printer', 'Label Print Job', 'Label Print Log'].forEach(function (doctype) {
+['Label Template', 'Manage Printer', 'Label Print Job', 'Label Print Log', 'Label Printer Rule'].forEach(function (doctype) {
     frappe.listview_settings[doctype] = frappe.listview_settings[doctype] || {};
     // This file is loaded once per Label Printing list view; wrap onload only once.
     if (frappe.listview_settings[doctype].__label_printing_buttons) return;

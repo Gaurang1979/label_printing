@@ -347,8 +347,8 @@ label_printing.resolve_row_identities = async function(row, parent_name) {
 //    where to print, then prints straight from the form.
 //  - Per-row / per-serial template: opens the Print Label tool with this
 //    document and template already chosen, to pick rows / serials.
-label_printing._button_cache = {};
-label_printing.LABEL_DOCTYPES = ["Label Template", "Label Template Object", "Manage Printer", "Label Print Job", "Label Print Job Item", "Label Print Log", "Label Template Version", "Label Printer Rule", "Label Printing Settings", "Label SSCC"];
+label_printing._button_cache = label_printing._button_cache || {};
+label_printing.LABEL_DOCTYPES = ["Label Template", "Label Template Object", "Manage Printer", "Label Print Job", "Label Print Job Item", "Label Print Log", "Label Template Version", "Label Printer Rule"];
 
 label_printing.get_print_buttons = function(doctype) {
     if (!label_printing._button_cache[doctype]) {
@@ -404,11 +404,12 @@ label_printing.add_form_buttons = async function(frm) {
     });
 };
 
-$(document).on("form-refresh", (e, frm) => {
+// This file is embedded in several places (the global include, the app's
+// pages and its own forms), so it can run more than once in a session.
+// Namespaced handlers are replaced, never stacked.
+$(document).off("form-refresh.label_printing").on("form-refresh.label_printing", (e, frm) => {
     label_printing.add_form_buttons(frm).catch(err => console.error(err));
 });
-// A template being saved / activated changes which forms get buttons.
-frappe.ui.form.on("Label Template", {after_save() { label_printing._button_cache = {}; }});
 
 // Label identities for `count` labels: "DN-0001" for one, "DN-0001-1",
 // "DN-0001-2", ... for several. Mirrors planning.make_ids on the server.
@@ -493,14 +494,14 @@ label_printing.add_list_action = async function() {
         await new Promise(resolve => setTimeout(resolve, 250));
     }
 };
-$(document).on("page-change", () => { label_printing.add_list_action().catch(err => console.error(err)); });
+$(document).off("page-change.label_printing").on("page-change.label_printing", () => { label_printing.add_list_action().catch(err => console.error(err)); });
 
 // ---- Auto-print on submit (browser-connected printers) ----------------------
 // Templates with "Print Automatically on Submit" whose printer is a
 // network printer are printed by the server (auto_print.py). The ones on
 // a Zebra Browser Print printer can only be reached from this browser, so
 // they are printed here, right after the submit succeeds.
-label_printing._auto_print_registered = {};
+label_printing._auto_print_registered = label_printing._auto_print_registered || {};
 label_printing.register_auto_print = function(doctype, templates) {
     if (label_printing._auto_print_registered[doctype] || !templates.some(t => cint(t.auto_print_on_submit))) return;
     label_printing._auto_print_registered[doctype] = true;

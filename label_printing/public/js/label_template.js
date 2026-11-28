@@ -58,6 +58,8 @@ frappe.ui.form.on('Label Template', {
             }
         });
     },
+    // A template being saved / activated changes which forms get Labels buttons.
+    after_save() { label_printing._button_cache = {}; },
     printer(frm) { label_printing.validate_printer_width(frm); },
     number_of_ups(frm) { label_printing.validate_printer_width(frm); },
     media_type(frm) { label_printing.refresh_designer_if_ready(frm); },

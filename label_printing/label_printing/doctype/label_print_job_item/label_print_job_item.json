@@ -1,5 +1,5 @@
 {
- "doctype":"DocType","name":"Label Print Job Item","module":"Label Printing","istable":1,"custom":1,"editable_grid":1,"fields":[
+ "doctype":"DocType","name":"Label Print Job Item","module":"Label Printing","istable":1,"custom":0,"editable_grid":1,"fields":[
  {"fieldname":"serial_no","label":"Serial No","fieldtype":"Data","reqd":1,"in_list_view":1},
  {"fieldname":"child_row_idx","label":"Item Row","fieldtype":"Int","read_only":1,"in_list_view":1},
  {"fieldname":"status","allow_on_submit":1,"label":"Status","fieldtype":"Select","options":"Pending\nSent\nPrinting\nPrinted\nFailed\nPaused\nCancelled","default":"Pending","reqd":1,"in_list_view":1},

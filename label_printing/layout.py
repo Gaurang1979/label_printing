@@ -24,7 +24,7 @@ from frappe.utils import cint, flt
 
 PLACEHOLDER = re.compile(r'\{\s*([A-Za-z_][\w.]*)\s*((?:\|[^{}|]*)*)\}')
 SERIAL_FIELDS = ('serial_no', 'serial_and_batch_bundle')
-SPECIAL_FIELDS = ('label_no', 'label_count', 'today', 'now', 'user', 'label_id', 'sscc')
+SPECIAL_FIELDS = ('label_no', 'label_count', 'today', 'now', 'user', 'label_id')
 CODE_TYPES = ('Barcode', 'QR Code', 'DataMatrix', 'PDF417', 'Aztec')
 NUMERIC_BARCODES = ('EAN-8', 'EAN-13', 'UPC-A', 'UPC-E', 'ITF')
 MAX_LINK_HOPS = 3
@@ -79,9 +79,7 @@ class LabelContext:
     """Resolves placeholders for one label."""
 
     def __init__(self, parent=None, row=None, serial_no=None, label_no=1, label_count=1, allocate=False):
-        # allocate: this is a real print, so numbers that must be unique
-        # (SSCC) may be drawn; previews only ever read existing ones.
-        self.allocate = allocate
+        self.allocate = allocate  # True for a real print, False for a preview
         self.parent = parent
         self.row = row
         self.serial_no = serial_no
@@ -104,10 +102,6 @@ class LabelContext:
             return frappe.utils.now_datetime()
         if name == 'user':
             return frappe.utils.get_fullname(frappe.session.user)
-        if name == 'sscc':
-            from .gs1 import sscc_for
-
-            return sscc_for(self)
 
     def raw(self, path):
         """(value, docfield or None). The row wins over the document when
@@ -419,10 +413,6 @@ def _text_element(obj, el, text):
     })
 
 
-def sample_gs1():
-    return '(01)09521234543213(10)LOT123'
-
-
 def sample_value(obj):
     if obj.get('object_type') == 'Barcode' and (obj.get('barcode_type') or '') in NUMERIC_BARCODES:
         return {'EAN-8': '1234567', 'EAN-13': '123456789012', 'UPC-A': '12345678901', 'UPC-E': '123456', 'ITF': '1234567890'}[obj.get('barcode_type')]
@@ -479,17 +469,6 @@ def resolve_template(template, ctx, strict=False):
                 value = ' '.join(text.split())
                 if not value:
                     continue  # an empty barcode is not printable
-                if (object_type == 'Barcode' and obj.get('barcode_type') == 'GS1-128') or (object_type == 'DataMatrix' and cint(obj.get('gs1'))):
-                    from .gs1 import parse_gs1
-
-                    parts, error = parse_gs1(sample_gs1() if ctx.sample else text)
-                    if error:
-                        if strict:
-                            raise LabelError(f'{object_type} "{text}": {error}')
-                        el['error'] = error
-                    else:
-                        value = ''.join(f'({ai}){data}' for ai, data in parts)
-                        el.update({'gs1': True, 'gs1_parts': parts})
                 el.update({
                     'value': value, 'barcode_type': obj.get('barcode_type') or 'Code 128',
                     'scale': cint(obj.get('data_matrix_scale')),
