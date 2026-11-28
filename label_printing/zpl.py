@@ -96,14 +96,35 @@ def graphic(x,y,width_px,height_px,data_hex,bytes_per_row,dpi=203):
     return f"^FO{mm_to_dots(x,dpi)},{mm_to_dots(y,dpi)}^GFA,{total},{total},{bytes_per_row},{data_hex}^FS"
 
 
-def label_start(width_mm,height_mm,dpi=203,printer=None):
-    commands=["^XA",f"^PW{mm_to_dots(width_mm,dpi)}",f"^LL{mm_to_dots(height_mm,dpi)}"]
+ERPNEXT_SETTINGS = "ERPNext settings"
+
+
+def label_start(width_mm, height_mm, dpi=203, printer=None, media_type=None, print_method=None):
+    """Opening of a label format.
+
+    Always sent: label width / length (^PW ^LL), label home and the fine
+    position offsets the user entered (they are zero unless set), and the
+    character set.
+
+    Darkness, speed, media sensing and print method are a different matter:
+    they depend on the label stock and ribbon loaded in that printer and are
+    normally tuned on the printer itself (calibration, driver, front panel).
+    They are sent only when the printer record says **ERPNext settings**;
+    otherwise the printer keeps its own. Forcing a darkness that is too low
+    for the stock prints labels that look blank."""
+    commands = ["^XA", f"^PW{mm_to_dots(width_mm,dpi)}", f"^LL{mm_to_dots(height_mm,dpi)}"]
     if printer:
         commands.append(f"^LH{int(printer.label_home_x or 0)},{int(printer.label_home_y or 0)}")
-        # ~SD sets absolute darkness (00-30). ^MD, used here before, is a
-        # RELATIVE adjustment added on top of the printer's own setting.
-        if printer.darkness is not None: commands.append(f"~SD{min(30,max(0,int(printer.darkness))):02d}")
-        if printer.print_speed: commands.append(f"^PR{int(printer.print_speed)}")
+        if (printer.get("settings_source") or "") == ERPNEXT_SETTINGS:
+            # ^MN: how the printer finds the start of each label
+            tracking = {"Gap / Notch": "Y", "Black Mark": "M", "Continuous": "N"}.get(media_type or "")
+            if tracking: commands.append(f"^MN{tracking}")
+            # ^MT: direct thermal (no ribbon) or thermal transfer (ribbon)
+            method = {"Direct Thermal": "D", "Thermal Transfer": "T"}.get(print_method or printer.get("print_method") or "")
+            if method: commands.append(f"^MT{method}")
+            # ~SD is absolute darkness, 00-30
+            if printer.darkness is not None: commands.append(f"~SD{min(30,max(0,int(printer.darkness))):02d}")
+            if printer.print_speed: commands.append(f"^PR{int(printer.print_speed)}")
         if printer.tear_offset: commands.append("~TA{}{:03d}".format("-" if int(printer.tear_offset)<0 else "", min(120,abs(int(printer.tear_offset)))))
         if printer.horizontal_offset: commands.append(f"^LS{int(printer.horizontal_offset)}")
         if printer.vertical_offset: commands.append(f"^LT{int(printer.vertical_offset)}")

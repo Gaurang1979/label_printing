@@ -18,6 +18,20 @@ frappe.ui.form.on("Manage Printer", {
                 d.show();
             });
         }, __("Diagnostics"));
+        const maintenance = (command, done) => async () => {
+            try {
+                const out = await frappe.call({method:"label_printing.print_api.printer_command", args:{printer:frm.doc.name, command}}).then(r => r.message);
+                if (!out.sent) {
+                    const device = await label_printing.browser_print.resolve_device(out.printer);
+                    await label_printing.browser_print.send(device, out.code);
+                }
+                frappe.msgprint({title:__("Sent to the printer"), indicator:"green", message:done});
+            } catch (e) {
+                if (e && e.message) frappe.msgprint({title:__("Could not reach the printer"), indicator:"red", message:frappe.utils.escape_html(e.message)});
+            }
+        };
+        frm.add_custom_button(__("Calibrate Labels"), maintenance("calibrate", __("The printer feeds a few labels to measure the label length and gap. Do this after loading a different label roll, or when one print feeds several blank labels.")), __("Diagnostics"));
+        frm.add_custom_button(__("Print Printer Settings"), maintenance("config_label", __("The printer prints its current settings (darkness, print method, media type, label length). Compare them with what you expect.")), __("Diagnostics"));
         frm.add_custom_button(__("Configuration Check"), () => {
             frappe.call({method:"label_printing.api.get_printer",args:{printer:frm.doc.name},callback:r=>{
                 if(r.message) frappe.msgprint({title:__("Printer Configuration"),message:`<pre>${frappe.utils.escape_html(JSON.stringify(r.message,null,2))}</pre>`});
@@ -30,7 +44,7 @@ frappe.ui.form.on("Manage Printer", {
             frm.set_value("manufacturer", "Zebra");
             frm.set_value("dpi", "203");
             frm.set_value("print_speed", "4");
-            frm.set_value("darkness", 10);
+            frm.set_value("darkness", 20);
             frm.set_value("print_method", "Direct Thermal");
             frm.set_value("connection_type", "Browser Print - USB");
             frm.set_value("codepage", "0");
