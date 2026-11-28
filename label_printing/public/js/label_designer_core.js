@@ -47,14 +47,16 @@ label_printing.ensure_designer_styles = function () {
     const style = document.createElement('style');
     style.id = 'label-printing-designer-styles';
     style.textContent = `
-.lp-designer{display:flex;flex-direction:column;height:calc(100vh - 260px);min-height:660px;gap:8px;position:relative;z-index:1}
+/* The designer lives inside the form's main column, next to the form sidebar: it must never be wider than that column. */
+.lp-designer{display:flex;flex-direction:column;gap:8px;position:relative;width:100%;max-width:100%;min-width:0;box-sizing:border-box;outline:none}
 .lp-toolbar{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
 .lp-toolbar .lp-sep{width:1px;height:22px;background:var(--border-color);margin:0 4px}
 .lp-toolbar .lp-grow{flex:1}
 .lp-toolbar .btn.on{background:var(--control-bg);border-color:var(--primary-color);color:var(--primary-color)}
 .lp-zoom{font-size:12px;min-width:42px;text-align:center;color:var(--text-muted)}
 .lp-sample{position:relative}
-.lp-sample input{width:210px;padding:4px 8px;border:1px solid var(--border-color);border-radius:5px;background:var(--control-bg);font-size:12px}
+.lp-sample input{width:190px;max-width:100%;padding:4px 8px;border:1px solid var(--border-color);border-radius:5px;background:var(--control-bg);font-size:12px}
+.lp-properties .lp-field{position:relative}
 .lp-sample-results,.lp-picker{position:absolute;z-index:60;background:var(--card-bg);border:1px solid var(--border-color);border-radius:6px;box-shadow:0 6px 18px rgba(0,0,0,.18);max-height:280px;overflow:auto}
 .lp-sample-results{right:0;top:100%;width:300px}
 .lp-pick-row{padding:6px 10px;font-size:12px;cursor:pointer;display:flex;gap:6px;align-items:center}
@@ -63,7 +65,11 @@ label_printing.ensure_designer_styles = function () {
 .lp-pick-group{padding:6px 10px 2px;font-size:10px;font-weight:700;color:var(--text-muted);text-transform:uppercase}
 .lp-palette{display:flex;align-items:center;gap:5px;flex-wrap:wrap;padding:6px 8px;border:1px solid var(--border-color);border-radius:6px;background:var(--card-bg)}
 .lp-palette-label{font-size:11px;font-weight:600;color:var(--text-muted);margin-right:4px}
-.lp-work{display:grid;grid-template-columns:200px minmax(360px,1fr) 290px;gap:8px;flex:1;min-height:0}
+/* Panels wrap instead of overflowing: on a narrow column Properties drops below the label. */
+.lp-work{display:flex;flex-wrap:wrap;gap:8px;align-items:stretch;min-width:0}
+.lp-objects{flex:0 0 170px;max-height:520px}
+.lp-stage{flex:1 1 340px;min-width:260px;height:520px}
+.lp-props{flex:1 1 250px;min-width:230px;max-height:520px}
 .lp-panel{border:1px solid var(--border-color);border-radius:6px;background:var(--card-bg);overflow:hidden;min-height:0;min-width:0;display:flex;flex-direction:column}
 .lp-head{padding:8px 10px;border-bottom:1px solid var(--border-color);font-weight:600;font-size:12px;display:flex;align-items:center;gap:8px}
 .lp-head .lp-note{font-weight:400;color:var(--text-muted);margin-left:auto;font-size:11px}
@@ -107,7 +113,6 @@ label_printing.ensure_designer_styles = function () {
 .lp-muted{font-size:11px;color:var(--text-muted)}
 .lp-status{font-size:11px;color:var(--text-muted);padding:0 4px}
 .lp-status.err{color:var(--red-600,#c0392b)}
-@media(max-width:1200px){.lp-work{grid-template-columns:170px minmax(320px,1fr)}.lp-props{grid-column:1/-1;max-height:340px}}
     `;
     document.head.appendChild(style);
 };
@@ -149,8 +154,8 @@ label_printing.mount_designer = function ($container, opts) {
   </div>
   <div class="lp-palette"><span class="lp-palette-label">${__('Add')}</span></div>
   <div class="lp-work">
-    <div class="lp-panel"><div class="lp-head">${__('Objects')}</div><div class="lp-body lp-left"></div></div>
-    <div class="lp-panel"><div class="lp-head">${__('Label')}<span class="lp-note lp-size-note"></span></div>
+    <div class="lp-panel lp-objects"><div class="lp-head">${__('Objects')}</div><div class="lp-body lp-left"></div></div>
+    <div class="lp-panel lp-stage"><div class="lp-head">${__('Label')}<span class="lp-note lp-size-note"></span></div>
       <div class="lp-canvas-wrap"><div class="lp-canvas-outer"><div class="lp-ruler-x"></div><div class="lp-ruler-y"></div><div class="lp-canvas lp-grid"></div></div></div>
     </div>
     <div class="lp-panel lp-props"><div class="lp-head">${__('Properties')}</div><div class="lp-body lp-properties"></div></div>
@@ -582,7 +587,7 @@ label_printing.mount_designer = function ($container, opts) {
     // A Link field can be opened (›) to pick a field of the linked document.
     function open_picker($anchor, insert) {
         $r.find('.lp-picker').remove();
-        const $p = $(`<div class="lp-picker" style="left:8px;right:8px"><div style="padding:6px"><input type="text" class="lp-picker-search" placeholder="${__('Search fields...')}" style="width:100%;padding:5px 7px;border:1px solid var(--border-color);border-radius:4px;background:var(--control-bg);font-size:12px"></div><div class="lp-picker-list"></div></div>`);
+        const $p = $(`<div class="lp-picker" style="left:0;right:0"><div style="padding:6px"><input type="text" class="lp-picker-search" placeholder="${__('Search fields...')}" style="width:100%;padding:5px 7px;border:1px solid var(--border-color);border-radius:4px;background:var(--control-bg);font-size:12px"></div><div class="lp-picker-list"></div></div>`);
         $anchor.after($p);
         let trail = []; // [{label, value, doctype}] of opened Link fields
         async function draw() {

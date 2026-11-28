@@ -27,6 +27,39 @@ label_printing.load_barcode_lib = function () {
     return label_printing._barcode_lib;
 };
 
+// Pixel size of one module in a drawn barcode: the shortest run of
+// same-coloured pixels. Every symbology has single-module features (a QR
+// or DataMatrix timing pattern, the narrow bars of a 1D code), so the
+// shortest run is one module regardless of how the library scaled it.
+label_printing.module_pixels = function (canvas, two_d) {
+    try {
+        const w = canvas.width, h = canvas.height;
+        if (!w || !h) return 0;
+        const data = canvas.getContext("2d").getImageData(0, 0, w, h).data;
+        const dark = (x, y) => { const i = (y * w + x) * 4; return data[i + 3] > 127 && (data[i] + data[i + 1] + data[i + 2]) < 384; };
+        let best = Infinity;
+        const scan = (length, at) => {
+            let run = 1, seen_dark = at(0);
+            for (let p = 1; p < length; p++) {
+                if (at(p) === at(p - 1)) { run++; continue; }
+                // a light run before the first dark pixel is margin, not a module
+                if (seen_dark && run < best) best = run;
+                seen_dark = true; run = 1;
+            }
+        };
+        if (two_d) {
+            for (let y = 0; y < h; y++) scan(w, x => dark(x, y));
+            for (let x = 0; x < w; x++) scan(h, y => dark(x, y));
+        } else {
+            const y = Math.floor(h / 2);
+            scan(w, x => dark(x, y));
+        }
+        return isFinite(best) && best > 0 ? best : 0;
+    } catch (e) {
+        return 0;
+    }
+};
+
 // Draws one barcode into `node` at its printed size. Thermal printers size
 // a barcode from its data and module width, not from the designer's box:
 // 1D codes use 2-dot modules (0.25 mm at 203 dpi); 2D codes use the
@@ -54,7 +87,13 @@ label_printing.draw_barcode = function (node, el, px_per_mm) {
                 return fail(__("Not a valid {0} value: {1}", [el.barcode_type || el.type, el.value]));
             }
         }
-        const modules_w = canvas.width / draw_scale, modules_h = canvas.height / draw_scale;
+        // How many modules (smallest squares / narrowest bars) the symbol has.
+        // This is measured from the drawn picture rather than assumed from
+        // the drawing scale: the barcode library draws 2D codes at twice the
+        // pixels per module it uses for 1D codes, which made QR and
+        // DataMatrix previews twice their printed size.
+        const module_px = label_printing.module_pixels(canvas, !!two_d) || draw_scale;
+        const modules_w = canvas.width / module_px, modules_h = canvas.height / module_px;
         let width, height;
         if (el.type === "PDF417") {
             width = (el.w || 30) * px_per_mm; height = (el.h || 18) * px_per_mm;
