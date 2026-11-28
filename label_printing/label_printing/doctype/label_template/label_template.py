@@ -19,10 +19,14 @@ class LabelTemplate(Document):
 
         if not self.label_width_mm or not self.label_height_mm or self.label_width_mm <= 0 or self.label_height_mm <= 0:
             frappe.throw("Enter the physical Label Width and Label Height for this template.")
-        if printer.maximum_print_width_mm and self.label_width_mm > printer.maximum_print_width_mm:
-            frappe.throw(
-                f"Label Width {self.label_width_mm} mm exceeds {printer.printer_name}'s maximum printable width of {printer.maximum_print_width_mm} mm."
-            )
+        if (self.get("page_format") or "Roll") == "Roll":
+            # a multi-column roll must fit the print head as a whole row
+            cols = max(1, frappe.utils.cint(self.number_of_ups) or 1)
+            row_width = cols * self.label_width_mm + (cols - 1) * frappe.utils.flt(self.horizontal_gap_mm)
+            if printer.maximum_print_width_mm and row_width > printer.maximum_print_width_mm + 0.01:
+                frappe.throw(
+                    f"The label row is {row_width:g} mm wide ({cols} across), more than {printer.printer_name}'s maximum printable width of {printer.maximum_print_width_mm} mm."
+                )
         if not self.objects:
             frappe.throw("Add at least one label object before saving the template.")
 

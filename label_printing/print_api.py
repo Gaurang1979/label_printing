@@ -3,7 +3,7 @@ import frappe
 from frappe import _
 from frappe.utils import cint, flt
 from . import tspl
-from .layout import LabelContext, as_template, resolve_template
+from .layout import LabelContext, as_template, media_layout, offset_elements, resolve_template
 from .zpl import label_start, label_end, text, barcode, datamatrix, qr, pdf417, aztec, line, rectangle, graphic, gs1_128, gs1_datamatrix
 
 SERVER_CONNECTION = 'Network - Direct from Server'
@@ -107,6 +107,31 @@ def render_label(template, parent, row=None, serial_no=None, printer=None, label
     printer_doc = frappe.get_doc('Manage Printer', printer or template.printer)
     ctx = LabelContext(parent, row, serial_no, label_no, label_count, allocate=for_print)
     return render_elements(template, resolve_template(template, ctx, strict=for_print), printer_doc)
+
+
+def render_label_row(template, parent, labels, printer=None, label_count=1):
+    """One physical row of a roll: up to `cols` labels side by side, sent
+    to the printer as a single format. labels: [(child_row, serial_no,
+    label_no), ...]; a short last row simply leaves the rest blank."""
+    media = media_layout(template)
+    if media.kind == 'sheet':
+        frappe.throw(_('Template {0} is laid out on sheets for a normal printer. Print it as PDF.').format(template.get('name') or ''))
+    printer_doc = frappe.get_doc('Manage Printer', printer or template.printer)
+    elements = []
+    for position, (child_row, serial_no, label_no) in enumerate(labels[:media.cols]):
+        ctx = LabelContext(parent, child_row, serial_no, label_no, label_count, allocate=True)
+        elements.extend(offset_elements(resolve_template(template, ctx, strict=True), position * (media.w + media.hgap)))
+    row_template = frappe._dict(
+        label_width_mm=media.page_w, label_height_mm=media.h,
+        media_type=template.get('media_type'), vertical_gap_mm=template.get('vertical_gap_mm'),
+    )
+    return render_elements(row_template, elements, printer_doc)
+
+
+def _job_child_row(template, source, item):
+    if template.get('source_child_table') and item.child_row_idx:
+        return next((r for r in (source.get(template.get('source_child_table')) or []) if int(r.idx) == int(item.child_row_idx)), None)
+    return None
 
 
 def _sample_source(template, source_doctype=None, source_name=None, child_row_idx=None, serial_no=None):
@@ -227,9 +252,10 @@ def _validate_serials_against_source(template_doc, source_doctype, source_name, 
 
 def create_job(template_doc, source_doctype, source_name, printer, serials, child_row_idx=None, reprint=False, reprint_reason=None):
     """Create + submit one Label Print Job. Internal: callers validate."""
+    media = media_layout(template_doc)
     max_width = flt(frappe.db.get_value('Manage Printer', printer, 'maximum_print_width_mm') or 0)
-    if max_width and flt(template_doc.label_width_mm) > max_width:
-        frappe.throw(_('Label width exceeds printer maximum printable width.'))
+    if media.kind == 'roll' and max_width and media.page_w > max_width + 0.01:
+        frappe.throw(_('The label row is {0} mm wide ({1} across), wider than printer {2} can print ({3} mm).').format(round(media.page_w, 1), media.cols, printer, max_width))
     job = frappe.get_doc({
         'doctype': 'Label Print Job', 'source_doctype': source_doctype, 'source_name': source_name,
         'template': template_doc.name, 'template_version': template_doc.version, 'printer': printer,
@@ -288,12 +314,32 @@ def _save_job_progress(job_doc):
 
 
 @frappe.whitelist()
-def get_label_zpl(job,serial_no,row_name=None):
-    job_doc=frappe.get_doc('Label Print Job',job); row=_job_row(job_doc,serial_no,row_name)
+def get_job_media(job):
+    """How this job's labels sit on the media: `ups` labels per printed
+    row on a roll, or a sheet layout that only prints as PDF."""
     from .governance import template_for_job
-    template=template_for_job(job_doc); source=frappe.get_doc(job_doc.source_doctype,job_doc.source_name); child_row=None
-    if template.source_child_table and row.child_row_idx: child_row=next((r for r in (source.get(template.source_child_table) or []) if int(r.idx)==int(row.child_row_idx)),None)
-    return render_label(template,source,child_row,row.serial_no,job_doc.printer,label_no=job_doc.items.index(row)+1,label_count=len(job_doc.items),for_print=True)
+
+    job_doc = frappe.get_doc('Label Print Job', job)
+    media = media_layout(template_for_job(job_doc))
+    return {'kind': media.kind, 'ups': media.cols if media.kind == 'roll' else 1, 'cols': media.cols, 'rows': media.rows, 'per_page': media.cols * media.rows}
+
+
+@frappe.whitelist()
+def get_label_zpl(job, serial_no=None, row_name=None, row_names=None):
+    """Printer code for one label -- or, with row_names (a JSON list of job
+    item names), for one row of a multi-column roll."""
+    from .governance import template_for_job
+
+    job_doc = frappe.get_doc('Label Print Job', job)
+    template = template_for_job(job_doc)
+    source = frappe.get_doc(job_doc.source_doctype, job_doc.source_name)
+    if row_names:
+        names = frappe.parse_json(row_names) if isinstance(row_names, str) else row_names
+        items = [_job_row(job_doc, None, name) for name in names]
+    else:
+        items = [_job_row(job_doc, serial_no, row_name)]
+    labels = [(_job_child_row(template, source, item), item.serial_no, job_doc.items.index(item) + 1) for item in items]
+    return render_label_row(template, source, labels, job_doc.printer, label_count=len(job_doc.items))
 
 
 @frappe.whitelist()
@@ -342,7 +388,7 @@ def find_open_job(source_doctype, source_name, template):
 
 
 @frappe.whitelist()
-def get_job_pdf(job):
+def get_job_pdf(job, start=1):
     """Every not-yet-printed label of one Print Job -- or of several (a JSON
     list, for batch printing) -- as one PDF: one page per label at the
     exact label size. Read-only: a browser print dialog gives no
@@ -362,7 +408,7 @@ def get_job_pdf(job):
     if not batches:
         frappe.throw(_('Nothing pending to print.'))
     frappe.local.response.filename = f'{jobs[0]}.pdf' if len(jobs) == 1 else 'labels.pdf'
-    frappe.local.response.filecontent = render_jobs_pdf(batches)
+    frappe.local.response.filecontent = render_jobs_pdf(batches, start=cint(start) or 1)
     frappe.local.response.type = 'pdf'  # inline, not forced download -- lets the browser's own PDF viewer print it
 
 
@@ -410,24 +456,26 @@ def print_job_on_server(job):
     result = {'printed': 0, 'failed': 0, 'error': None}
     pending = [r.name for r in job_doc.items if r.status in ('Pending', 'Failed', 'Paused')]
     total = len(job_doc.items)
-    for row_name in pending:
+    ups = media_layout(template).cols if media_layout(template).kind == 'roll' else 1
+    for start in range(0, len(pending), ups):  # one physical row of the roll at a time
+        chunk = pending[start:start + ups]
         job_doc = frappe.get_doc('Label Print Job', job)
-        row = next(r for r in job_doc.items if r.name == row_name)
+        rows = [next(r for r in job_doc.items if r.name == name) for name in chunk]
         try:
-            child_row = None
-            if template.source_child_table and row.child_row_idx:
-                child_row = next((r for r in (source.get(template.source_child_table) or []) if int(r.idx) == int(row.child_row_idx)), None)
-            code = render_label(template, source, child_row, row.serial_no, job_doc.printer,
-                                label_no=job_doc.items.index(row) + 1, label_count=total, for_print=True)
-            send_to_network_printer(printer_doc, code)
+            labels = [(_job_child_row(template, source, row), row.serial_no, job_doc.items.index(row) + 1) for row in rows]
+            send_to_network_printer(printer_doc, render_label_row(template, source, labels, job_doc.printer, label_count=total))
         except Exception as e:
             frappe.clear_messages() if hasattr(frappe, 'clear_messages') else None
-            result['failed'] += 1
+            result['failed'] += len(rows)
             result['error'] = str(e)
-            _mark_failed(job_doc, row, str(e))
+            for name in chunk:
+                job_doc = frappe.get_doc('Label Print Job', job)
+                _mark_failed(job_doc, next(r for r in job_doc.items if r.name == name), str(e))
             break
-        _mark_printed(job_doc, row)
-        result['printed'] += 1
+        for name in chunk:
+            job_doc = frappe.get_doc('Label Print Job', job)
+            _mark_printed(job_doc, next(r for r in job_doc.items if r.name == name))
+            result['printed'] += 1
     return result
 
 
