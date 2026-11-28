@@ -133,11 +133,13 @@ def create_jobs_for_document(template_doc, parent, include_printed=False, printe
     asked for, so running this twice never prints duplicates."""
     from .print_api import create_job
 
-    from .governance import resolve_printer, template_applies
+    from .governance import ensure_printer_fits, pick_printer, template_applies
 
     if not template_applies(template_doc, parent):
         return [], 0  # the template's "Use This Template Only When" does not match this document
-    printer = printer or resolve_printer(template_doc, parent.doctype, parent.name)
+    printer = printer or pick_printer(template_doc, parent.doctype, parent.name)
+    # batch and auto-print never send a label to a printer loaded with another size
+    ensure_printer_fits(frappe.get_doc('Manage Printer', printer), template_doc)
     plan = get_plan(template_doc, parent)
     printed = set() if include_printed else already_printed(parent.doctype, parent.name, template_doc.name)
     jobs, labels = [], 0

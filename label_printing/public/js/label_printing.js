@@ -14,10 +14,9 @@ label_printing.get_default_printer = async function(frm, row=null) {
 label_printing.print_job = async function(frm,serials,options={}) {
     if(!serials||!serials.length) return frappe.msgprint(__("Select at least one serial number."));
     const row=options.row||null,source_doctype=options.source_doctype||(frm&&frm.doctype),source_name=options.source_name||(frm&&frm.doc.name);
-    const printer=options.printer||await label_printing.get_default_printer(frm,row);
-    if(!printer) return frappe.throw(__("No default label printer is configured for this location."));
-    const template=options.template||await new Promise(resolve=>frappe.call({method:"frappe.client.get_list",args:{doctype:"Label Template",filters:{source_doctype,status:"Active",printer},fields:["name"],order_by:"modified desc",limit_page_length:1},callback:r=>resolve((r.message||[])[0]&&r.message[0].name)}));
-    if(!template) return frappe.throw(__("No Active Label Template exists for {0} on printer {1}.",[source_doctype,printer]));
+    const printer=options.printer||null; // none given: the server picks one whose loaded roll fits
+    const template=options.template||await new Promise(resolve=>frappe.call({method:"frappe.client.get_list",args:{doctype:"Label Template",filters:{source_doctype,status:"Active"},fields:["name"],order_by:"modified desc",limit_page_length:1},callback:r=>resolve((r.message||[])[0]&&r.message[0].name)}));
+    if(!template) return frappe.throw(__("No Active Label Template exists for {0}.",[source_doctype]));
 
     if (!options.reprint) {
         const existing = await new Promise(resolve => frappe.call({
@@ -34,7 +33,7 @@ label_printing.print_job = async function(frm,serials,options={}) {
         }
     }
 
-    const job=await new Promise((resolve,reject)=>frappe.call({method:"label_printing.print_api.create_print_job",args:{source_doctype,source_name,template,printer,serials,child_table:options.child_table||null,child_row_idx:row?row.idx:null,reprint:!!options.reprint,reprint_reason:options.reprint_reason||null},callback:r=>r.message?resolve(r.message):reject(new Error(__("Unable to create print job."))),error:reject}));
+    const job=await new Promise((resolve,reject)=>frappe.call({method:"label_printing.print_api.create_print_job",args:{source_doctype,source_name,template,printer,serials,child_table:options.child_table||null,child_row_idx:row?row.idx:null,reprint:!!options.reprint,reprint_reason:options.reprint_reason||null,allow_size_mismatch:options.allow_size_mismatch?1:0},callback:r=>r.message?resolve(r.message):reject(new Error(__("Unable to create print job."))),error:reject}));
     const outcome=await label_printing.execute_job_by_name(job,null,{on_progress:options.on_progress});return Object.assign({job},outcome||{});
 };
 
@@ -169,12 +168,12 @@ label_printing.test_print = async function(printer) {
 // a Zebra via Browser Print. Drop-in alternative: call this instead of (or
 // alongside) print_job anywhere a "Print" button already calls it.
 label_printing.print_job_pdf = async function(frm,serials,options={}) {
+    options = Object.assign({}, options, {allow_size_mismatch: true}); // a PDF does not use the label printer's roll
     if(!serials||!serials.length) return frappe.msgprint(__("Select at least one serial number."));
     const row=options.row||null,source_doctype=options.source_doctype||(frm&&frm.doctype),source_name=options.source_name||(frm&&frm.doc.name);
-    const printer=options.printer||await label_printing.get_default_printer(frm,row);
-    if(!printer) return frappe.throw(__("No default label printer is configured for this location."));
-    const template=options.template||await new Promise(resolve=>frappe.call({method:"frappe.client.get_list",args:{doctype:"Label Template",filters:{source_doctype,status:"Active",printer},fields:["name"],order_by:"modified desc",limit_page_length:1},callback:r=>resolve((r.message||[])[0]&&r.message[0].name)}));
-    if(!template) return frappe.throw(__("No Active Label Template exists for {0} on printer {1}.",[source_doctype,printer]));
+    const printer=options.printer||null; // none given: the server picks one whose loaded roll fits
+    const template=options.template||await new Promise(resolve=>frappe.call({method:"frappe.client.get_list",args:{doctype:"Label Template",filters:{source_doctype,status:"Active"},fields:["name"],order_by:"modified desc",limit_page_length:1},callback:r=>resolve((r.message||[])[0]&&r.message[0].name)}));
+    if(!template) return frappe.throw(__("No Active Label Template exists for {0}.",[source_doctype]));
 
     if (!options.reprint) {
         const existing = await new Promise(resolve => frappe.call({
@@ -191,7 +190,7 @@ label_printing.print_job_pdf = async function(frm,serials,options={}) {
         }
     }
 
-    const job=await new Promise((resolve,reject)=>frappe.call({method:"label_printing.print_api.create_print_job",args:{source_doctype,source_name,template,printer,serials,child_table:options.child_table||null,child_row_idx:row?row.idx:null,reprint:!!options.reprint,reprint_reason:options.reprint_reason||null},callback:r=>r.message?resolve(r.message):reject(new Error(__("Unable to create print job."))),error:reject}));
+    const job=await new Promise((resolve,reject)=>frappe.call({method:"label_printing.print_api.create_print_job",args:{source_doctype,source_name,template,printer,serials,child_table:options.child_table||null,child_row_idx:row?row.idx:null,reprint:!!options.reprint,reprint_reason:options.reprint_reason||null,allow_size_mismatch:options.allow_size_mismatch?1:0},callback:r=>r.message?resolve(r.message):reject(new Error(__("Unable to create print job."))),error:reject}));
     const outcome=await label_printing.execute_job_pdf_by_name(job,null,{on_progress:options.on_progress});return Object.assign({job},outcome||{});
 };
 
@@ -370,21 +369,29 @@ label_printing.print_document_label = async function(frm, template) {
         const plan = await frappe.call({method:"label_printing.planning.get_print_plan", args:{template:template.name, source_doctype:frm.doctype, source_name:frm.doc.name}}).then(r=>r.message);
         default_copies = Math.max(1, cint(plan && plan.default_copies) || 1);
     } catch (e) { /* fall back to 1 */ }
+    let choice = {printers: [], default: null, label: {}};
+    try {
+        choice = await frappe.call({method:"label_printing.governance.get_printer_options", args:{template:template.name, source_doctype:frm.doctype, source_name:frm.doc.name}}).then(r=>r.message) || choice;
+    } catch (e) { /* the server still picks a fitting printer */ }
     const d = new frappe.ui.Dialog({
         title: template.print_button_label || template.name,
         fields: [
+            {fieldname:"printer", fieldtype:"Select", label:__("Printer"), options:choice.printers.map(p => ({value:p.name, label:label_printing.printer_option_label(p)})), default:choice.default,
+                depends_on:"eval:doc.output=='zebra'", description:__("Each printer shows the label size loaded in it.")},
             {fieldname:"copies", fieldtype:"Int", label:__("Number of Labels"), default:default_copies, reqd:1, description:__("e.g. one per carton / pallet")},
             {fieldname:"output", fieldtype:"Select", label:__("Print to"), options:[{value:"zebra", label:__("Label printer")}, {value:"pdf", label:__("PDF (any normal printer)")}], default:(template.page_format && template.page_format !== "Roll") ? "pdf" : "zebra", reqd:1},
         ],
         primary_action_label: __("Print"),
         async primary_action(values) {
+            const chosen = choice.printers.find(p => p.name === values.printer) || null;
+            if (values.output !== "pdf" && (await label_printing.confirm_printer_size(chosen, choice.label)) === "cancel") return;
             d.hide();
             const n = Math.max(1, cint(values.copies) || 1);
             const ids = label_printing.make_ids(frm.doc.name, n);
             const fn = values.output === "pdf" ? label_printing.print_job_pdf : label_printing.print_job;
             await fn(null, ids, {
                 source_doctype: frm.doctype, source_name: frm.doc.name,
-                template: template.name, printer: template.printer,
+                template: template.name, printer: values.printer || null,
             });
         },
     });
@@ -582,5 +589,43 @@ label_printing.matches = function(expression, doc) {
             } else ok = text.toLowerCase().includes(expected.toLowerCase());
         }
         return m[1] ? !ok : ok;
+    });
+};
+
+// ---- choosing a printer by the label size loaded in it --------------------------
+// One workstation can have several printers, each with a different roll.
+// label_printing.governance.get_printer_options returns every enabled
+// printer with its loaded size and whether it fits the template.
+label_printing.printer_option_label = function(p) {
+    const name = p.printer_name || p.name;
+    if (!p.loaded) return `${name} - ${__("label size not recorded")}`;
+    return `${name} - ${p.loaded} ${__("loaded")}${p.loaded_label_note ? " (" + p.loaded_label_note + ")" : ""}${p.matches === false ? " - " + __("WRONG SIZE") : ""}`;
+};
+
+// Before printing on a printer whose recorded roll does not fit the label:
+// resolves "cancel", "print" (print anyway) or "updated" (the roll was
+// changed; the printer's loaded size has been set to the label's).
+label_printing.confirm_printer_size = function(printer, label) {
+    if (!printer || printer.matches !== false) return Promise.resolve("print");
+    return new Promise(resolve => {
+        let answered = false;
+        const size = `${label.width} x ${label.height} mm`;
+        const d = new frappe.ui.Dialog({
+            title: __("Wrong label size in the printer"),
+            fields: [{fieldtype:"HTML", options:`<p>${__("Printer {0} has {1} labels loaded, but this label is {2}.", [`<b>${frappe.utils.escape_html(printer.printer_name || printer.name)}</b>`, `<b>${frappe.utils.escape_html(printer.loaded)}</b>`, `<b>${size}</b>`])}</p>
+                <p class="text-muted">${__("Choose another printer, or if you have just put a {0} roll in this printer, say so and it will be remembered.", [size])}</p>`}],
+            primary_action_label: __("I loaded {0} labels", [size]),
+            async primary_action() {
+                answered = true; d.hide();
+                try {
+                    await frappe.call({method:"label_printing.governance.set_loaded_label_size", args:{printer:printer.name, width:label.width, height:label.height}});
+                    resolve("updated");
+                } catch (e) { resolve("cancel"); }
+            },
+            secondary_action_label: __("Cancel"),
+            secondary_action() { answered = true; d.hide(); resolve("cancel"); },
+        });
+        d.onhide = () => { if (!answered) resolve("cancel"); };
+        d.show();
     });
 };
