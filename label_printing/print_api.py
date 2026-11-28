@@ -187,6 +187,8 @@ def _validate_serials_against_source(template_doc, source_doctype, source_name, 
     printed on a label and stored in the print log."""
     if not template_doc.source_child_table or not child_row_idx:
         return
+    if (template_doc.get('quantity_rule') or 'Automatic') == 'One per Row':
+        return  # this template deliberately prints one label per row, not per serial
     try:
         source = frappe.get_doc(source_doctype, source_name)
         row = next((r for r in (source.get(template_doc.source_child_table) or []) if int(r.idx) == int(child_row_idx)), None)
@@ -217,19 +219,34 @@ def _validate_serials_against_source(template_doc, source_doctype, source_name, 
         frappe.log_error(frappe.get_traceback(), 'Label Printing: serial validation check failed')
 
 
+def create_job(template_doc, source_doctype, source_name, printer, serials, child_row_idx=None, reprint=False, reprint_reason=None):
+    """Create + submit one Label Print Job. Internal: callers validate."""
+    max_width = flt(frappe.db.get_value('Manage Printer', printer, 'maximum_print_width_mm') or 0)
+    if max_width and flt(template_doc.label_width_mm) > max_width:
+        frappe.throw(_('Label width exceeds printer maximum printable width.'))
+    job = frappe.get_doc({
+        'doctype': 'Label Print Job', 'source_doctype': source_doctype, 'source_name': source_name,
+        'template': template_doc.name, 'template_version': template_doc.version, 'printer': printer,
+        'reprint': int(bool(reprint)), 'reprint_reason': reprint_reason,
+    })
+    for serial in serials:
+        job.append('items', {'serial_no': serial, 'status': 'Pending', 'child_row_idx': child_row_idx or 0})
+    job.flags.ignore_permissions = True
+    job.insert(ignore_permissions=True)
+    job.submit()
+    return job.name
+
+
 @frappe.whitelist()
 def create_print_job(source_doctype,source_name,template,printer,serials,child_table=None,child_row_idx=None,reprint=False,reprint_reason=None):
     if isinstance(serials,str): serials=frappe.parse_json(serials)
     if not serials: frappe.throw(_('Select at least one serial number.'))
+    reprint=cint(reprint) if not isinstance(reprint,bool) else reprint
     if reprint and not reprint_reason: frappe.throw(_('Reprint reason is required.'))
     template_doc=frappe.get_doc('Label Template',template)
     if template_doc.status!='Active': frappe.throw(_('Only an Active template can be printed.'))
     _validate_serials_against_source(template_doc,source_doctype,source_name,child_row_idx,serials)
-    max_width=flt(frappe.db.get_value('Manage Printer',printer,'maximum_print_width_mm') or 0)
-    if max_width and flt(template_doc.label_width_mm)>max_width: frappe.throw(_('Label width exceeds printer maximum printable width.'))
-    job=frappe.get_doc({'doctype':'Label Print Job','source_doctype':source_doctype,'source_name':source_name,'template':template,'template_version':template_doc.version,'printer':printer,'reprint':int(bool(reprint)),'reprint_reason':reprint_reason})
-    for serial in serials: job.append('items',{'serial_no':serial,'status':'Pending','child_row_idx':child_row_idx or 0})
-    job.flags.ignore_permissions=True; job.insert(ignore_permissions=True); job.submit(); return job.name
+    return create_job(template_doc,source_doctype,source_name,printer,serials,child_row_idx,reprint,reprint_reason)
 
 
 def _job_row(job_doc, serial_no, row_name=None):
@@ -314,27 +331,25 @@ def find_open_job(source_doctype, source_name, template):
 
 @frappe.whitelist()
 def get_job_pdf(job):
-    """Render every not-yet-printed item of a Print Job as one PDF -- one
-    page per label, sized exactly to the template's label dimensions --
-    for printing on a normal (non-Zebra) printer. Read-only: unlike the
-    Zebra path (get_label_zpl + mark_printed per serial, called once the
-    browser confirms the send actually succeeded), a browser print dialog
-    gives no such confirmation, so this does not touch job/item status --
-    the frontend asks the user to confirm printing and then calls the
-    existing mark_printed/mark_failed per serial, exactly as it already
-    does for Zebra."""
-    from .pdf_render import render_job_pdf
+    """Every not-yet-printed label of one Print Job -- or of several (a JSON
+    list, for batch printing) -- as one PDF: one page per label at the
+    exact label size. Read-only: a browser print dialog gives no
+    confirmation, so the frontend asks the user and then calls
+    mark_printed per label, exactly as the thermal path does."""
+    from .pdf_render import render_jobs_pdf
 
-    job_doc = frappe.get_doc('Label Print Job', job)
-    template = frappe.get_doc('Label Template', job_doc.template)
-    source = frappe.get_doc(job_doc.source_doctype, job_doc.source_name)
-    rows = [r for r in job_doc.items if r.status in ('Pending', 'Failed', 'Paused')]
-    if not rows:
-        frappe.throw(_('Nothing pending to print in this job.'))
-
-    pdf = render_job_pdf(template, source, rows, job_doc.items)
-    frappe.local.response.filename = f'{job}.pdf'
-    frappe.local.response.filecontent = pdf
+    jobs = frappe.parse_json(job) if isinstance(job, str) and job.lstrip().startswith('[') else [job]
+    batches = []
+    for name in jobs:
+        job_doc = frappe.get_doc('Label Print Job', name)
+        job_doc.check_permission('read')
+        rows = [r for r in job_doc.items if r.status in ('Pending', 'Failed', 'Paused')]
+        if rows:
+            batches.append((frappe.get_doc('Label Template', job_doc.template), frappe.get_doc(job_doc.source_doctype, job_doc.source_name), rows, job_doc.items))
+    if not batches:
+        frappe.throw(_('Nothing pending to print.'))
+    frappe.local.response.filename = f'{jobs[0]}.pdf' if len(jobs) == 1 else 'labels.pdf'
+    frappe.local.response.filecontent = render_jobs_pdf(batches)
     frappe.local.response.type = 'pdf'  # inline, not forced download -- lets the browser's own PDF viewer print it
 
 

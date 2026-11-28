@@ -12,6 +12,7 @@
         if (existing_onload) existing_onload(listview);
         listview.page.add_inner_button(__('Print Labels'), () => frappe.set_route('print-label'));
         listview.page.add_inner_button(__('Label Printing Home'), () => frappe.set_route('label-printing-home'));
+        if (doctype === 'Label Template') listview.page.add_inner_button(__('New from Starter'), () => label_printing.new_from_starter());
     };
 });
 

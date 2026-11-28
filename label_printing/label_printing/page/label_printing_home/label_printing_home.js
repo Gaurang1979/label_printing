@@ -70,7 +70,7 @@ frappe.pages['label-printing-home'].on_page_load = function (wrapper) {
     function render_actions() {
         const items = [
             { label: __('Print labels'), icon: 'printer', run: () => go('print-label') },
-            data.can_manage && { label: __('New template'), icon: 'add', run: () => frappe.new_doc('Label Template') },
+            data.can_manage && { label: __('New label from starter'), icon: 'add', run: () => label_printing.new_from_starter() },
             { label: __('Templates'), icon: 'file', run: () => frappe.set_route('List', 'Label Template') },
             { label: __('Printers'), icon: 'setting-gear', run: () => frappe.set_route('List', 'Manage Printer') },
             { label: __('Print log'), icon: 'list', run: () => frappe.set_route('List', 'Label Print Log') },

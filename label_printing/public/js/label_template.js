@@ -9,6 +9,8 @@ frappe.ui.form.on('Label Template', {
     },
     refresh(frm) {
         label_printing.setup_designer_tab(frm);
+        frm.add_custom_button(__('Use a Stock Size'), () => label_printing.pick_stock_size(frm));
+        if (frm.is_new()) frm.add_custom_button(__('Start from a Starter'), () => label_printing.new_from_starter());
         if (!frm.is_new()) {
             frm.add_custom_button(__('Validate Layout'), () => label_printing.validate_layout(frm), __('Design'));
         }
@@ -120,4 +122,25 @@ label_printing.validate_layout = function(frm) {
         if(['Text','Barcode','DataMatrix','QR Code','PDF417','Aztec'].includes(o.object_type)&&!o.content&&!o.fieldname&&!o.fixed_text) errors.push(__('Object {0}: map an ERPNext field or enter a fixed value.',[i+1]));
     });
     frappe.msgprint({title:errors.length?__('Layout Warnings'):__('Layout Valid'),indicator:errors.length?'orange':'green',message:errors.length?errors.join('<br>'):__('No obvious layout errors were found.')});
+};
+
+// Common label stock sizes -> Label Width / Height.
+label_printing.pick_stock_size = async function(frm) {
+    const data = await frappe.call({method: 'label_printing.starters.get_starters'}).then(r => r.message);
+    const sizes = (data && data.stock_sizes) || [];
+    const d = new frappe.ui.Dialog({
+        title: __('Label stock size'),
+        fields: [{fieldname: 'size', fieldtype: 'Select', label: __('Size'), reqd: 1, options: sizes.map((s, i) => ({value: String(i), label: s.label})), default: '0',
+            description: __('Sets Label Width and Label Height. Objects keep their positions; check nothing falls outside the new size.')}],
+        primary_action_label: __('Apply'),
+        async primary_action(values) {
+            const size = sizes[cint(values.size)];
+            d.hide();
+            await frm.set_value('label_width_mm', size.width);
+            await frm.set_value('label_height_mm', size.height);
+            const outside = (frm.doc.objects || []).filter(o => flt(o.x_mm) + flt(o.width_mm) > size.width || flt(o.y_mm) + flt(o.height_mm) > size.height).length;
+            if (outside) frappe.msgprint(__('{0} object(s) now extend beyond the label. Move or resize them in the designer.', [outside]));
+        },
+    });
+    d.show();
 };

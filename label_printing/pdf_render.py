@@ -156,23 +156,29 @@ def render_label_html(template, parent, row=None, serial_no=None, label_no=1, la
 
 
 def render_job_pdf(template, source, rows, all_rows=None):
-    """rows: Label Print Job Item rows to print; all_rows: every item of the
-    job (for 'label 3 of 8' numbering). One PDF page per row, sized exactly
-    to the template's label dimensions."""
+    return render_jobs_pdf([(template, source, rows, all_rows or rows)])
+
+
+def render_jobs_pdf(batches):
+    """batches: [(template, source, rows_to_print, all_rows_of_the_job)].
+    One PDF page per label. The page size is the first template's label
+    size (a batch is printed with one template)."""
     from frappe.utils.pdf import get_pdf
 
-    all_rows = list(all_rows or rows)
     pages = []
-    for row in rows:
-        child_row = None
-        if template.source_child_table and row.child_row_idx:
-            child_row = next(
-                (r for r in (source.get(template.source_child_table) or []) if int(r.idx) == int(row.child_row_idx)),
-                None,
-            )
-        label_no = all_rows.index(row) + 1 if row in all_rows else 1
-        pages.append(render_label_html(template, source, child_row, row.serial_no, label_no, len(all_rows)))
+    for template, source, rows, all_rows in batches:
+        all_rows = list(all_rows or rows)
+        for row in rows:
+            child_row = None
+            if template.source_child_table and row.child_row_idx:
+                child_row = next(
+                    (r for r in (source.get(template.source_child_table) or []) if int(r.idx) == int(row.child_row_idx)),
+                    None,
+                )
+            label_no = all_rows.index(row) + 1 if row in all_rows else 1
+            pages.append(render_label_html(template, source, child_row, row.serial_no, label_no, len(all_rows)))
 
+    template = batches[0][0]
     width, height = flt(template.label_width_mm), flt(template.label_height_mm)
     html = f'''<html><head><meta charset="utf-8"><style>
         @page {{ size: {width}mm {height}mm; margin: 0; }}

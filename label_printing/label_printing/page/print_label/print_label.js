@@ -444,36 +444,23 @@ frappe.pages['print-label'].on_page_load = function (wrapper) {
     });
 
     async function render_item_table($panel, printed_set) {
-        const doc = await api('frappe.client.get', { doctype: state.doctype, name: state.doc_name });
-        const template_fields = state.filter_fields;
-        const rows = doc[state.template.source_child_table] || [];
-        const groups = [];
-        const unresolved = [];
-
-        // A field mapped on the label but empty on this row/document will
-        // print as a blank on the physical label, so flag it up front rather
-        // than letting the operator discover it after printing.
-        const missing_fields_for = row => template_fields.filter(f => is_empty(f.scope === 'child' ? row[f.value] : doc[f.value])).map(f => f.label);
-
-        for (const row of rows) {
-            const ids = await label_printing.resolve_row_identities(row, state.doc_name);
-            if (!ids.length) {
-                if (label_printing.row_is_serial_tracked(row)) unresolved.push(row.item_code || row.item || ('#' + row.idx));
-                continue;
-            }
-            groups.push({
-                row, ids, missing: missing_fields_for(row),
-                item_code: row.item_code || row.item || ('#' + row.idx),
-                item_name: row.item_name || '',
-                warehouse: row.warehouse || row.t_warehouse || row.s_warehouse || row.set_warehouse || '',
-                qty: row.qty !== undefined ? row.qty : '',
-                uom: row.uom || row.stock_uom || '',
-            });
-        }
+        // Rows, label identities and default quantities come from the
+        // template's Label Quantity rule, worked out on the server
+        // (planning.py) -- the same plan batch printing and auto-print use.
+        const print_plan = await api('label_printing.planning.get_print_plan', { template: state.template.name, source_doctype: state.doctype, source_name: state.doc_name });
+        const groups = (print_plan.groups || []).map(g => Object.assign({ row: { idx: g.row_idx } }, g));
+        const unresolved = print_plan.unresolved || [];
         if (unresolved.length) {
             $panel.append(`<div class="pl-row-error" style="margin-bottom:8px">${__('Could not read serial numbers for: {0}. Check that the Serial and Batch Bundle on those rows actually contains serial entries.', [esc(unresolved.join(', '))])}</div>`);
         }
         if (!groups.length) { $panel.append(`<div class="pl-empty">${__('No serial numbers / rows found on this document.')}</div>`); return; }
+        // Rows without serial numbers print a quantity the operator can
+        // edit; their identities are generated from that quantity.
+        const group_ids = (group, $scope) => {
+            if (!group.by_quantity) return group.ids;
+            const $q = $scope ? $scope.find(`.pl-qty[data-gidx="${groups.indexOf(group)}"]`) : $();
+            return label_printing.make_ids(group.base, $q.length ? Math.max(0, cint($q.val())) : group.ids.length);
+        };
 
         // Preview shows the row's own values over the document's; on a
         // per-serial label serial_no is that one serial (as it prints).
@@ -537,11 +524,19 @@ frappe.pages['print-label'].on_page_load = function (wrapper) {
                 <div class="pl-item-group-serials"></div>
             </div>`);
             const $serials = $group.find('.pl-item-group-serials');
-            group.ids.forEach((id, sidx) => {
-                // Default selection: everything not printed yet on rows with complete values.
-                const checked = !has_missing && !printed_set.has(id);
-                $serials.append(`<label class="pl-serial-chip"><input type="checkbox" class="pl-serial-check" data-gidx="${gidx}" data-sidx="${sidx}"${checked ? ' checked' : ''}> ${esc(id)} ${printed_set.has(id) ? `<span class="pl-tag-printed">${__('printed')}</span>` : ''}</label>`);
-            });
+            if (group.by_quantity) {
+                // No serial numbers: one tick for the row + an editable number of labels.
+                const checked = !has_missing && !all_printed;
+                $serials.append(`<label class="pl-serial-chip"><input type="checkbox" class="pl-serial-check pl-qty-check" data-gidx="${gidx}"${checked ? ' checked' : ''}> ${__('Labels')}</label>
+                    <input type="number" class="pl-input pl-qty" data-gidx="${gidx}" min="0" max="1000" value="${group.ids.length}" style="width:90px;padding:3px 8px">
+                    ${printed_count ? `<span class="pl-tag-printed">${__('printed')}</span>` : ''}`);
+            } else {
+                group.ids.forEach((id, sidx) => {
+                    // Default selection: everything not printed yet on rows with complete values.
+                    const checked = !has_missing && !printed_set.has(id);
+                    $serials.append(`<label class="pl-serial-chip"><input type="checkbox" class="pl-serial-check" data-gidx="${gidx}" data-sidx="${sidx}"${checked ? ' checked' : ''}> ${esc(id)} ${printed_set.has(id) ? `<span class="pl-tag-printed">${__('printed')}</span>` : ''}</label>`);
+                });
+            }
             $group.find('.pl-group-preview').on('click', () => show_main_preview(preview_values(group)));
             $group.find('.pl-group-check').on('change', function () { $group.find('.pl-serial-check').prop('checked', $(this).is(':checked')); sync_checks(); });
             $groups.append($group);
@@ -555,6 +550,7 @@ frappe.pages['print-label'].on_page_load = function (wrapper) {
             refresh_bar();
         }
         $all.on('change', '.pl-serial-check', sync_checks);
+        $all.on('input change', '.pl-qty', refresh_bar);
 
         function apply_row_filter() {
             const q = $all.find('.pl-item-search').val().toLowerCase().trim();
@@ -597,12 +593,11 @@ frappe.pages['print-label'].on_page_load = function (wrapper) {
             }
             $detail.append(`<div class="pl-label" style="margin-top:12px">${__('Values on this label')}</div><div class="pl-item-groups pl-one-values" style="max-height:200px"></div>`);
             const $vals = $detail.find('.pl-one-values');
-            template_fields.forEach(f => {
-                const value = f.scope === 'child' ? group.row[f.value] : doc[f.value];
-                const empty = is_empty(value);
+            (group.values || []).forEach(f => {
+                const value = f.value, empty = f.empty;
                 $vals.append(`<div class="pl-item-group${empty ? ' pl-row-incomplete' : ''}"><div class="pl-item-group-head" style="background:none;padding:5px 10px"><div class="pl-item-group-sub" style="width:40%">${esc(f.label)}</div><div class="${empty ? 'pl-row-error' : ''}" style="flex:1;font-size:12px">${empty ? __('(no value)') : esc(value)}</div></div></div>`);
             });
-            $detail.append(`<div class="pl-label" style="margin-top:12px">${__('Serial numbers')}</div><div class="pl-item-group-serials" style="padding-left:0"></div>`);
+            $detail.append(`<div class="pl-label" style="margin-top:12px">${group.by_quantity ? __('Labels for this row') : __('Serial numbers')}</div><div class="pl-item-group-serials" style="padding-left:0"></div>`);
             const $serials2 = $detail.find('.pl-item-group-serials');
             group.ids.forEach((id, sidx) => {
                 $serials2.append(`<label class="pl-serial-chip"><input type="checkbox" class="pl-one-serial-check" data-sidx="${sidx}" checked> ${esc(id)} ${printed_set.has(id) ? `<span class="pl-tag-printed">${__('printed')}</span>` : ''}</label>`);
@@ -616,9 +611,10 @@ frappe.pages['print-label'].on_page_load = function (wrapper) {
                 const by_group = {};
                 all_checkboxes().filter(':checked').each(function () {
                     const g = $(this).attr('data-gidx');
-                    (by_group[g] = by_group[g] || []).push(groups[g].ids[$(this).attr('data-sidx')]);
+                    if ($(this).hasClass('pl-qty-check')) by_group[g] = group_ids(groups[g], $all);
+                    else (by_group[g] = by_group[g] || []).push(groups[g].ids[$(this).attr('data-sidx')]);
                 });
-                const jobs = Object.keys(by_group).map(g => ({ ids: by_group[g], options: job_options(groups[g].row) }));
+                const jobs = Object.keys(by_group).filter(g => by_group[g].length).map(g => ({ ids: by_group[g], options: job_options(groups[g].row) }));
                 return jobs.length ? { jobs } : null;
             }
             const gidx = $rowSelect.val();
@@ -640,14 +636,15 @@ frappe.pages['print-label'].on_page_load = function (wrapper) {
     }
 
     async function render_document_level($panel, printed_set) {
-        const doc = await api('frappe.client.get', { doctype: state.doctype, name: state.doc_name });
         show_main_preview({ serial_no: state.doc_name });
-        const missing = state.filter_fields.filter(f => f.scope === 'parent' && is_empty(doc[f.value])).map(f => f.label);
+        const print_plan = await api('label_printing.planning.get_print_plan', { template: state.template.name, source_doctype: state.doctype, source_name: state.doc_name });
+        const default_copies = Math.max(1, cint(print_plan.default_copies) || 1);
+        const missing = print_plan.missing || [];
         const already = printed_set.size;
         $panel.append(`
             ${missing.length ? `<div class="pl-row-error" style="margin-bottom:10px">${__('This document has no value for: {0}. Those areas will print blank.', [esc(missing.join(', '))])}</div>` : ''}
             <div class="pl-label">${__('Number of labels')}</div>
-            <input type="number" class="pl-input pl-copies" value="1" min="1" style="max-width:140px">
+            <input type="number" class="pl-input pl-copies" value="${default_copies}" min="1" style="max-width:140px">
             <div class="pl-preview-note">${__('One label per carton or pallet. With more than one, labels are numbered {0}-1, {0}-2, ...', [esc(state.doc_name)])}</div>
             ${already ? `<div class="pl-preview-note">${__('{0} label(s) were already printed for this document. Tick Reprint below to replace a damaged label.', [already])}</div>` : ''}
         `);
@@ -658,8 +655,7 @@ frappe.pages['print-label'].on_page_load = function (wrapper) {
         });
         plan.doc = () => {
             const n = Math.min(500, Math.max(1, cint($panel.find('.pl-copies').val()) || 1));
-            const ids = n === 1 ? [state.doc_name] : Array.from({ length: n }, (_, i) => `${state.doc_name}-${i + 1}`);
-            return { jobs: [{ ids, options: job_options(null) }] };
+            return { jobs: [{ ids: label_printing.make_ids(state.doc_name, n), options: job_options(null) }] };
         };
         after_print.doc = async (res) => { if (!res.error) await load_step4(); };
     }

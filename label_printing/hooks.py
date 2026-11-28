@@ -29,6 +29,13 @@ doctype_list_js = {
     "Label Print Log": "public/js/label_printing_list.js",
 }
 
+# Auto-print on submit (see auto_print.py). The "*" handler returns at once
+# unless an Active template with auto-print exists for that DocType.
+doc_events = {
+    "*": {"on_submit": "label_printing.auto_print.on_submit"},
+    "Label Template": {"on_update": "label_printing.auto_print.clear_cache", "on_trash": "label_printing.auto_print.clear_cache"},
+}
+
 fixtures = []
 permission_query_conditions = {}
 scheduler_events = {"all": []}

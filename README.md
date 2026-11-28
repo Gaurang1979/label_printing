@@ -53,6 +53,28 @@ Open **Label Template → Label Designer**. The canvas is a true preview: pick a
 
 Templates made before Content existed keep working unchanged.
 
+## Label quantity, batch printing and auto-print
+
+**Label Quantity** on the template decides how many labels a document produces:
+
+| Rule | Result |
+|---|---|
+| Automatic | One per serial number when the row has serials, otherwise one per row; one per document for a document-level label |
+| One per Document | Always one |
+| One per Row | One per child row, even when the row has serial numbers |
+| One per Unit of Quantity | Serial numbers when present, otherwise the row quantity rounded up |
+| From a Field | The number in **Quantity Field** on the row or document (e.g. number of packages) |
+
+On the **Print Label** page rows without serial numbers show an editable number of labels, pre-filled from the rule.
+
+**Batch printing**: in any list view whose DocType has an Active template, tick documents and choose **Actions → Print Labels**. Each document prints what its rule yields; labels already printed are skipped unless you tick *Print again*. PDF output is one file for the whole batch.
+
+**Print Automatically on Submit** (template): a network printer is printed by the server from any device; a Zebra Browser Print printer prints from the browser of the user who submits (the document's form must have been opened once in that browser session for the template to be known).
+
+## Starter templates and stock sizes
+
+**Label Template list → New from Starter** (also on the home page) creates a Draft template from: shipping label, serial number label, item label, batch label with expiry, or pallet label. Fields that do not exist on your site are left out and listed. **Use a Stock Size** on the template sets common label sizes.
+
 ## Printers and languages
 
 | Printer | Printer Language | Connection |

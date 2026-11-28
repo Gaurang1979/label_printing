@@ -186,15 +186,28 @@ label_printing.print_job_pdf = async function(frm,serials,options={}) {
 // unlike the Zebra path -- the user confirms, and then every label in the
 // PDF is marked printed via the same mark_printed call the Zebra path uses.
 label_printing.execute_job_pdf_by_name = async function(job_name, frm=null, opts={}) {
+    return label_printing.execute_jobs_pdf([job_name], frm, opts);
+};
+
+// One PDF for one or several Print Jobs (batch printing puts every
+// document's labels in a single file, so there is one print dialog).
+label_printing.execute_jobs_pdf = async function(job_names, frm=null, opts={}) {
     const result = {printed: 0, failed: 0, error: null};
-    const job = await frappe.call({method:"frappe.client.get", args:{doctype:"Label Print Job", name:job_name}}).then(r=>r.message);
-    if (!job) return result;
-    const rows = (job.items || []).filter(r => ["Pending","Failed","Paused"].includes(r.status));
-    if (!rows.length) { frappe.msgprint(__("There are no pending labels.")); return result; }
+    const pending = []; // [{job, row}]
+    for (const name of job_names) {
+        const job = await frappe.call({method:"frappe.client.get", args:{doctype:"Label Print Job", name}}).then(r=>r.message);
+        (job && job.items || []).filter(r => ["Pending","Failed","Paused"].includes(r.status)).forEach(row => pending.push({job: name, row}));
+    }
+    if (!pending.length) { frappe.msgprint(__("There are no pending labels.")); return result; }
 
     let url;
     try {
-        const res = await fetch(`/api/method/label_printing.print_api.get_job_pdf?job=${encodeURIComponent(job_name)}`, {credentials:"same-origin", headers:{"X-Frappe-CSRF-Token": frappe.csrf_token || ""}});
+        const arg = job_names.length === 1 ? job_names[0] : JSON.stringify(job_names);
+        const res = await fetch("/api/method/label_printing.print_api.get_job_pdf", {
+            method: "POST", credentials: "same-origin",
+            headers: {"X-Frappe-CSRF-Token": frappe.csrf_token || "", "Content-Type": "application/x-www-form-urlencoded"},
+            body: "job=" + encodeURIComponent(arg),
+        });
         const type = res.headers.get("Content-Type") || "";
         if (!res.ok || !type.includes("pdf")) {
             let message = `HTTP ${res.status}`;
@@ -216,7 +229,7 @@ label_printing.execute_job_pdf_by_name = async function(job_name, frm=null, opts
         let answered = false;
         const d = new frappe.ui.Dialog({
             title: __("Print labels as PDF"),
-            fields: [{fieldtype:"HTML", fieldname:"body", options:`<p>${__("{0} label(s) are ready, one per page at the exact label size.", [rows.length])}</p>
+            fields: [{fieldtype:"HTML", fieldname:"body", options:`<p>${__("{0} label(s) are ready, one per page at the exact label size.", [pending.length])}</p>
                 <p><a class="btn btn-default btn-sm" href="${url}" target="_blank" rel="noopener">${__("Open PDF")}</a></p>
                 <p class="text-muted">${__("In the print dialog choose the label paper size and 100% / Actual size (no scaling). Once it has printed, mark the labels as printed.")}</p>`}],
             primary_action_label: __("Mark as Printed"),
@@ -229,16 +242,16 @@ label_printing.execute_job_pdf_by_name = async function(job_name, frm=null, opts
         window.open(url, "_blank"); // best effort; the button above is the reliable path
     });
     if (printed) {
-        for (const row of rows) {
+        for (const item of pending) {
             try {
-                await frappe.call({method:"label_printing.print_api.mark_printed", args:{job:job_name, serial_no:row.serial_no, row_name:row.name}});
+                await frappe.call({method:"label_printing.print_api.mark_printed", args:{job:item.job, serial_no:item.row.serial_no, row_name:item.row.name}});
                 result.printed++;
-                if (opts.on_progress) opts.on_progress(row.serial_no);
+                if (opts.on_progress) opts.on_progress(item.row.serial_no);
             } catch (e) { result.error = (e && e.message) || String(e); break; }
         }
     }
     if (frm) await frm.reload_doc();
-    frappe.show_alert({message: printed ? __("Labels marked as printed") : __("Left as pending -- open Label Print Job {0} to print it later", [job_name]), indicator: printed ? "green" : "orange"});
+    frappe.show_alert({message: printed ? __("Labels marked as printed") : __("Left as pending -- open the Label Print Job to print it later"), indicator: printed ? "green" : "orange"});
     return result;
 };
 
@@ -314,11 +327,16 @@ label_printing.get_print_buttons = function(doctype) {
     return label_printing._button_cache[doctype];
 };
 
-label_printing.print_document_label = function(frm, template) {
+label_printing.print_document_label = async function(frm, template) {
+    let default_copies = 1;
+    try {
+        const plan = await frappe.call({method:"label_printing.planning.get_print_plan", args:{template:template.name, source_doctype:frm.doctype, source_name:frm.doc.name}}).then(r=>r.message);
+        default_copies = Math.max(1, cint(plan && plan.default_copies) || 1);
+    } catch (e) { /* fall back to 1 */ }
     const d = new frappe.ui.Dialog({
         title: template.print_button_label || template.name,
         fields: [
-            {fieldname:"copies", fieldtype:"Int", label:__("Number of Labels"), default:1, reqd:1, description:__("e.g. one per carton / pallet")},
+            {fieldname:"copies", fieldtype:"Int", label:__("Number of Labels"), default:default_copies, reqd:1, description:__("e.g. one per carton / pallet")},
             {fieldname:"output", fieldtype:"Select", label:__("Print to"), options:[{value:"zebra", label:__("Zebra printer (Zebra Browser Print)")}, {value:"pdf", label:__("PDF (any normal printer)")}], default:"zebra", reqd:1},
             {fieldname:"reprint", fieldtype:"Check", label:__("This is a reprint (damaged label)")},
             {fieldname:"reprint_reason", fieldtype:"Data", label:__("Reprint Reason"), depends_on:"eval:doc.reprint", mandatory_depends_on:"eval:doc.reprint"},
@@ -327,7 +345,7 @@ label_printing.print_document_label = function(frm, template) {
         async primary_action(values) {
             d.hide();
             const n = Math.max(1, cint(values.copies) || 1);
-            const ids = n === 1 ? [frm.doc.name] : Array.from({length:n}, (_, i) => `${frm.doc.name}-${i + 1}`);
+            const ids = label_printing.make_ids(frm.doc.name, n);
             const fn = values.output === "pdf" ? label_printing.print_job_pdf : label_printing.print_job;
             await fn(null, ids, {
                 source_doctype: frm.doctype, source_name: frm.doc.name,
@@ -343,6 +361,7 @@ label_printing.add_form_buttons = async function(frm) {
     if (!frm || !frm.doctype || frm.is_new() || frm.meta.istable || label_printing.LABEL_DOCTYPES.includes(frm.doctype)) return;
     const docname = frm.doc.name;
     const templates = await label_printing.get_print_buttons(frm.doctype);
+    label_printing.register_auto_print(frm.doctype, templates);
     if (!templates.length || !frm.doc || frm.doc.name !== docname || frm.is_new()) return;
     templates.forEach(t => {
         frm.add_custom_button(t.print_button_label || t.name, () => {
@@ -362,3 +381,136 @@ $(document).on("form-refresh", (e, frm) => {
 });
 // A template being saved / activated changes which forms get buttons.
 frappe.ui.form.on("Label Template", {after_save() { label_printing._button_cache = {}; }});
+
+// Label identities for `count` labels: "DN-0001" for one, "DN-0001-1",
+// "DN-0001-2", ... for several. Mirrors planning.make_ids on the server.
+label_printing.make_ids = function(base, count) {
+    count = Math.max(0, Math.min(1000, cint(count)));
+    if (count === 1) return [base];
+    return Array.from({length: count}, (_, i) => `${base}-${i + 1}`);
+};
+
+// ---- Batch printing: one template, many documents -------------------------
+// Creates the Print Jobs on the server (each document's quantity rule
+// decides how many labels; labels already printed are skipped) and then
+// prints them: thermal jobs one after another with a progress bar, PDF as
+// a single file.
+label_printing.batch_print = async function(doctype, names, template, output, opts={}) {
+    const out = await frappe.call({
+        method: "label_printing.planning.create_batch_jobs",
+        args: {template, source_doctype: doctype, names, include_printed: opts.include_printed ? 1 : 0},
+        freeze: !opts.quiet, freeze_message: __("Preparing labels..."),
+    }).then(r => r.message);
+    if (!out || !out.jobs.length) {
+        if (!opts.quiet) frappe.msgprint(__("Nothing to print: every label for the selected document(s) has already been printed. Tick 'Print again' to reprint them."));
+        return {printed: 0, labels: 0};
+    }
+    let printed = 0, error = null;
+    if (output === "pdf") {
+        const res = await label_printing.execute_jobs_pdf(out.jobs);
+        printed = res.printed; error = res.error;
+    } else {
+        const title = __("Printing labels");
+        for (const job of out.jobs) {
+            const res = await label_printing.execute_job_by_name(job, null, {on_progress: () => { printed++; if (!opts.quiet) frappe.show_progress(title, printed, out.labels, __("{0} of {1}", [printed, out.labels])); }});
+            if (res && res.error) { error = res.error; break; } // the remaining jobs stay queued and can be resumed
+        }
+        if (!opts.quiet) frappe.hide_progress();
+    }
+    if (!error) {
+        frappe.show_alert({message: __("{0} label(s) printed for {1} document(s)", [printed, names.length - out.skipped.length]) + (out.skipped.length ? " · " + __("{0} skipped (nothing to print)", [out.skipped.length]) : ""), indicator: "green"});
+    }
+    return {printed, labels: out.labels, error, jobs: out.jobs};
+};
+
+label_printing.batch_print_dialog = function(doctype, names, templates) {
+    const d = new frappe.ui.Dialog({
+        title: __("Print labels for {0} document(s)", [names.length]),
+        fields: [
+            {fieldname:"template", fieldtype:"Select", label:__("Label"), reqd:1, options:templates.map(t => ({value:t.name, label:t.print_button_label || t.name})), default:templates[0].name},
+            {fieldname:"output", fieldtype:"Select", label:__("Print to"), reqd:1, options:[{value:"zebra", label:__("Label printer")}, {value:"pdf", label:__("PDF (any normal printer)")}], default:"zebra"},
+            {fieldname:"include_printed", fieldtype:"Check", label:__("Print again labels that were already printed")},
+            {fieldtype:"HTML", options:`<p class="text-muted" style="font-size:12px">${__("Each document prints the number of labels set by the template's Label Quantity rule. To choose rows or quantities by hand, use the Print Label tool.")}</p>`},
+        ],
+        primary_action_label: __("Print"),
+        async primary_action(values) {
+            d.hide();
+            await label_printing.batch_print(doctype, names, values.template, values.output, {include_printed: values.include_printed});
+        },
+    });
+    d.show();
+};
+
+// "Print Labels" in the Actions menu of any list view whose DocType has an
+// Active Label Template. There is no per-DocType code: on every route
+// change to a list, the list gets the menu item once.
+label_printing.add_list_action = async function() {
+    const route = frappe.get_route() || [];
+    if (route[0] !== "List" || !route[1] || label_printing.LABEL_DOCTYPES.includes(route[1])) return;
+    const doctype = route[1];
+    const templates = await label_printing.get_print_buttons(doctype);
+    if (!templates.length) return;
+    for (let attempt = 0; attempt < 20; attempt++) { // the list view object appears a moment after the route
+        const list = window.cur_list;
+        if (list && list.doctype === doctype && list.page && list.page.add_actions_menu_item) {
+            if (list.__label_printing_action) return;
+            list.__label_printing_action = true;
+            list.page.add_actions_menu_item(__("Print Labels"), () => {
+                const names = (list.get_checked_items() || []).map(d => d.name);
+                if (!names.length) return frappe.msgprint(__("Tick the documents to print labels for."));
+                label_printing.batch_print_dialog(doctype, names, templates);
+            }, false);
+            return;
+        }
+        await new Promise(resolve => setTimeout(resolve, 250));
+    }
+};
+$(document).on("page-change", () => { label_printing.add_list_action().catch(err => console.error(err)); });
+
+// ---- Auto-print on submit (browser-connected printers) ----------------------
+// Templates with "Print Automatically on Submit" whose printer is a
+// network printer are printed by the server (auto_print.py). The ones on
+// a Zebra Browser Print printer can only be reached from this browser, so
+// they are printed here, right after the submit succeeds.
+label_printing._auto_print_registered = {};
+label_printing.register_auto_print = function(doctype, templates) {
+    if (label_printing._auto_print_registered[doctype] || !templates.some(t => cint(t.auto_print_on_submit))) return;
+    label_printing._auto_print_registered[doctype] = true;
+    frappe.ui.form.on(doctype, {
+        async on_submit(frm) {
+            const current = (await label_printing.get_print_buttons(doctype)).filter(t => cint(t.auto_print_on_submit));
+            for (const t of current) {
+                try {
+                    const printer = await frappe.call({method:"label_printing.api.get_printer", args:{printer:t.printer}}).then(r=>r.message);
+                    if (!printer || printer.connection_type === label_printing.SERVER_CONNECTION) continue; // the server prints these
+                    await label_printing.batch_print(doctype, [frm.doc.name], t.name, "zebra", {quiet: true});
+                } catch (e) { console.error(e); }
+            }
+        },
+    });
+};
+
+// ---- Starter templates -------------------------------------------------------
+label_printing.new_from_starter = async function() {
+    const data = await frappe.call({method:"label_printing.starters.get_starters"}).then(r => r.message);
+    const starters = (data && data.starters) || [];
+    const d = new frappe.ui.Dialog({
+        title: __("New label from a starter"),
+        fields: [
+            {fieldname:"starter", fieldtype:"Select", label:__("Starter"), reqd:1, options:starters.map(s => ({value:s.value, label:`${__(s.title)} — ${__(s.description)}`})), default:starters[0] && starters[0].value},
+            {fieldname:"printer", fieldtype:"Link", options:"Manage Printer", label:__("Printer"), reqd:1, get_query:() => ({filters:{enabled:1}})},
+            {fieldname:"template_name", fieldtype:"Data", label:__("Template Name"), description:__("Leave blank to use the starter's name.")},
+            {fieldtype:"HTML", options:`<p class="text-muted" style="font-size:12px">${__("Creates a Draft template you can adjust in the designer. Set it to Active when it is ready to print.")}</p>`},
+        ],
+        primary_action_label: __("Create"),
+        async primary_action(values) {
+            const out = await frappe.call({method:"label_printing.starters.create_from_starter", args:values}).then(r => r.message);
+            d.hide();
+            if (out.skipped_fields && out.skipped_fields.length) {
+                frappe.msgprint(__("Some fields do not exist on this site and were left out: {0}", [out.skipped_fields.join(", ")]));
+            }
+            frappe.set_route("Form", "Label Template", out.name);
+        },
+    });
+    d.show();
+};
