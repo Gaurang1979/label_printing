@@ -33,7 +33,7 @@ class LabelTemplate(Document):
             child_meta = frappe.get_meta(table_field.options)
             child_fields = {f.fieldname for f in child_meta.fields if f.fieldname}
 
-        parent_fields = {f.fieldname for f in frappe.get_meta(self.source_doctype).fields if f.fieldname}
+        parent_fields = {f.fieldname for f in frappe.get_meta(self.source_doctype).fields if f.fieldname} | {"name"}
 
         for row in self.objects:
             if row.x_mm < 0 or row.y_mm < 0:

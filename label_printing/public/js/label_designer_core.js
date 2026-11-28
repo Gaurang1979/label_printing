@@ -100,7 +100,7 @@ label_printing.mount_designer = function ($container, opts) {
 
     function load_fields() {
         fields = [];
-        if (!doc || !doc.source_child_doctype) return Promise.resolve();
+        if (!doc || !(doc.source_doctype || doc.source_child_doctype)) return Promise.resolve();
         return opts.get_fields().then(result => { fields = result || []; });
     }
 
@@ -202,7 +202,15 @@ label_printing.mount_designer = function ($container, opts) {
     // ---- Properties: type-specific fields only (#9), layer/order merged in
     // as a normal field (#11), field mapping lives here (#12) ---------------
     function options_html(list, current) { return list.map(x => '<option value="'+esc(x)+'" '+(x===current?'selected':'')+'>'+esc(x)+'</option>').join(''); }
-    function field_options_html(current) { return '<option value="">-- '+__('Fixed Value')+' --</option>' + fields.map(f=>'<option value="'+esc(f.value)+'" '+(f.value===current?'selected':'')+'>'+esc(field_label(f))+'</option>').join(''); }
+    function field_options_html(current) {
+        // Fields come grouped by the DocType they belong to (the document
+        // itself, then its item / child table), so a document-level label
+        // such as a shipping label can map the document's own fields.
+        const opt = f => '<option value="'+esc(f.value)+'" '+(f.value===current?'selected':'')+'>'+esc(field_label(f))+'</option>';
+        const groups = [];
+        fields.forEach(f => { const g = f.group || ''; let e = groups.find(x => x.name === g); if (!e) groups.push(e = {name: g, items: []}); e.items.push(f); });
+        return '<option value="">-- '+__('Fixed Value')+' --</option>' + groups.map(g => g.name ? '<optgroup label="'+esc(g.name)+'">'+g.items.map(opt).join('')+'</optgroup>' : g.items.map(opt).join('')).join('');
+    }
 
     function render_properties() {
         const b=$r.find('.lp-properties').empty(), o=doc.objects && doc.objects[selected];

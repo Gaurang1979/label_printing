@@ -14,6 +14,7 @@ frappe.ui.form.on('Label Template', {
         }
     },
     source_doctype(frm) {
+        label_printing.refresh_designer_if_ready(frm);
         frm.set_value('source_child_doctype', '');
         frm.set_value('source_child_table', '');
         if (!frm.doc.source_doctype) return;
@@ -69,11 +70,17 @@ label_printing.setup_designer_tab = function(frm) {
         frm.__lp_designer_handle = label_printing.mount_designer(field.$wrapper, {
             ns: 'label_printing_designer_embed',
             get_doc: () => frm.doc,
-            get_fields: () => new Promise(resolve => frappe.call({
-                method: 'label_printing.api.get_doctype_fields',
-                args: {doctype: frm.doc.source_child_doctype},
-                callback: r => resolve(r.message || []),
-            })),
+            // The document's own fields plus (for per-row labels) its child
+            // table's fields. This used to load ONLY the child DocType, so a
+            // document-level template (no child DocType -- e.g. a Delivery
+            // Note shipping label) had an empty field list.
+            get_fields: async () => {
+                const load = doctype => doctype ? frappe.call({method: 'label_printing.api.get_doctype_fields', args: {doctype}}).then(r => (r.message || []).map(f => Object.assign({group: doctype}, f)), () => []) : Promise.resolve([]);
+                const [child, parent] = await Promise.all([load(frm.doc.source_child_doctype), load(frm.doc.source_doctype)]);
+                // A field of the same name on both resolves to the row's value when printing, so list it once, under the child.
+                const seen = new Set(child.map(f => f.value));
+                return child.concat([{value: 'name', fieldname: 'name', label: __('ID'), group: frm.doc.source_doctype}], parent).filter((f, i) => i < child.length || !seen.has(f.value));
+            },
             new_row: (values) => frm.add_child('objects', values),
             on_dirty: () => { frm.dirty(); frm.refresh_field('objects'); },
         });
