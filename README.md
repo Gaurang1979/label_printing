@@ -49,6 +49,7 @@ Open **Label Template → Label Designer**. The canvas is a true preview: pick a
 - **Do not print when empty** on any text or code object.
 - **Layout**: shift-click to select several, drag together, align / space evenly, arrow keys nudge (0.5 mm; Shift 5 mm; Alt 0.1 mm), snap guides to other objects and the label centre, Ctrl+D duplicates, bring to front / send to back, lock.
 - **Images**: upload a logo from the object's properties.
+- **True to scale**: positions and sizes on screen match the printed label. Text is drawn as wide as the printer's built-in font prints it, lines are spaced as the printer spaces them, and rotated objects sit where the printer puts them. The zoom figure is the size on screen compared with the real label; **1:1** shows actual size.
 - **Printer Code** shows the exact ZPL / TSPL; **Test Print** prints the current design (saved or not) with the sample document, without creating a Print Job.
 
 Templates made before Content existed keep working unchanged.

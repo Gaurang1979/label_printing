@@ -14,6 +14,7 @@ label_printing.BWIP_TYPES = {
     "ITF": "interleaved2of5", "Codabar": "rationalizedCodabar", "GS1 DataBar": "databaromni",
     "MSI": "msi", "Pharmacode": "pharmacode",
 };
+label_printing.PX_PER_MM = 96 / 25.4;
 label_printing.BWIP_2D = { "QR Code": "qrcode", "DataMatrix": "datamatrix", "PDF417": "pdf417", "Aztec": "azteccode" };
 
 label_printing.load_barcode_lib = function () {
@@ -65,30 +66,86 @@ label_printing.draw_barcode = function (node, el, px_per_mm) {
         }
         $(canvas).css({ width, height, display: "block", imageRendering: "pixelated" });
         $(node).empty().css({ width, border: "", padding: "", background: "" }).append(canvas);
+        $(node).css(label_printing.rotation_css(el.rotation, width, height));
         if (!two_d && el.show_text) {
             $(node).append($('<div style="text-align:center;font-family:Arial,sans-serif;color:#000;white-space:nowrap;line-height:1.15"></div>').css({ fontSize: Math.max(6, 2.4 * px_per_mm) + "px" }).text(el.value));
         }
     });
 };
 
+// ---- matching the printer's built-in font on screen -------------------------
+// Labels print in the printer's scalable font 0 (a bold condensed
+// Helvetica-like face). Screen fonts are wider, so text drawn with them
+// overlaps things it does not overlap on paper. The preview therefore draws
+// text in a common screen font and squeezes it horizontally so each string
+// is as wide as the printer makes it. Widths below are per character, as a
+// fraction of the font height -- approximate, but within a few percent.
+label_printing.FONT0_WIDTHS = (function () {
+    const w = {};
+    const set = (chars, value) => chars.split("").forEach(c => { w[c] = value; });
+    set("ABCDEFGHKNOPQRSTUVXYZ", 0.55); set("JL", 0.46); set("I", 0.25); set("M", 0.72); set("W", 0.78);
+    set("abcdeghknopqsuvxyz", 0.46); set("ijl", 0.22); set("frt", 0.29); set("m", 0.70); set("w", 0.66);
+    set("0123456789", 0.46);
+    set(" ", 0.23); set(".,:;'!|", 0.23); set("-", 0.28); set("/\\()[]", 0.28); set("\"*", 0.36);
+    set("#$&%@+=<>?_", 0.52);
+    return w;
+})();
+label_printing.font0_width = function (text) {
+    let total = 0;
+    for (const ch of String(text)) total += label_printing.FONT0_WIDTHS[ch] || 0.5;
+    return total; // in font heights
+};
+label_printing.SCREEN_FONT = 'Arial, "Helvetica Neue", Helvetica, "Liberation Sans", sans-serif';
+label_printing._measure = function (text, px) {
+    const c = label_printing._measure_ctx || (label_printing._measure_ctx = document.createElement("canvas").getContext("2d"));
+    c.font = `700 ${px}px ${label_printing.SCREEN_FONT}`;
+    return c.measureText(text).width;
+};
+// Horizontal squeeze that makes `text` as wide on screen as font 0 prints it.
+label_printing.font0_squeeze = function (text) {
+    const sample = (text && String(text).trim()) ? String(text) : "ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz 0123456789";
+    const natural = label_printing._measure(sample, 100) / 100;
+    if (!natural) return 1;
+    return Math.max(0.35, Math.min(1.4, label_printing.font0_width(sample) / natural));
+};
+
+// A printer rotates a field inside the box that starts at its origin; CSS
+// rotates around the corner and swings the content away from it. This puts
+// a rotated w x h box back where the printer puts it.
+label_printing.rotation_css = function (rotation, w, h) {
+    const deg = { "90": 90, "180": 180, "270": 270 }[String(rotation)] || 0;
+    if (!deg) return {};
+    const move = deg === 90 ? `translate(${h}px,0)` : (deg === 180 ? `translate(${w}px,${h}px)` : `translate(0,${w}px)`);
+    return { transform: `${move} rotate(${deg}deg)`, transformOrigin: "0 0" };
+};
+
 // One element as a positioned DOM node. Coordinates in mm * px_per_mm.
 label_printing.element_node = function (el, px_per_mm) {
     const s = px_per_mm;
     const $n = $('<div class="lp-el"></div>').toggleClass("lp-part", !!el.part).attr("data-i", el.i).css({ position: "absolute", left: el.x * s, top: el.y * s, color: "#000", boxSizing: "border-box" });
-    const deg = { "90": 90, "180": 180, "270": 270 }[String(el.rotation)] || 0;
-    if (deg) $n.css({ transform: `rotate(${deg}deg)`, transformOrigin: "left top" });
 
     if (el.type === "Text") {
-        const font_mm = el.font_mm || 3.5;
-        $n.css({
-            fontFamily: '"Arial Narrow","Helvetica Neue",Arial,sans-serif', fontWeight: 700, fontStretch: "condensed",
-            fontSize: (font_mm * 0.92 * s) + "px", lineHeight: (font_mm * 1.1 * s) + "px",
-            textAlign: (el.align || "Left").toLowerCase(), whiteSpace: el.wrap ? "pre-wrap" : "nowrap", wordBreak: el.wrap ? "break-word" : "normal",
-        });
-        if (el.w) $n.css("width", el.w * s);
-        if (el.wrap) $n.css({ maxHeight: (font_mm * 1.1 * (el.max_lines || 1) * s) + "px", overflow: "hidden" });
-        if (el.inverse) $n.css({ background: "#000", color: "#fff", minHeight: Math.max(el.h || 0, font_mm) * s });
-        $n.text(el.text == null ? "" : el.text);
+        // Font height on screen = the printed character height; lines are
+        // spaced by exactly one font height, as the printer spaces them.
+        const fpx = (el.font_mm || 3.5) * s;
+        const text = el.text == null ? "" : String(el.text);
+        const lines = el.wrap ? Math.max(1, el.max_lines || 1) : 1;
+        // one squeeze per string keeps single lines exact; wrapped text uses the average
+        const k = label_printing.font0_squeeze(el.wrap ? "" : text);
+        const box_w = el.w ? el.w * s : label_printing._measure(text, fpx) * k;
+        const box_h = el.wrap ? fpx * lines : fpx;
+        const $t = $("<div></div>").css({
+            fontFamily: label_printing.SCREEN_FONT, fontWeight: 700, fontSize: fpx + "px", lineHeight: fpx + "px",
+            // the inner box is wider by 1/k, so that after the squeeze it is exactly the object's width
+            // and wrapping / centring happen at the width the printer wraps and centres at
+            width: (box_w / k) + "px", transform: `scaleX(${k})`, transformOrigin: "0 0",
+            textAlign: (el.align || "Left").toLowerCase(),
+            whiteSpace: el.wrap ? "pre-wrap" : "nowrap", wordBreak: el.wrap ? "break-word" : "normal",
+        }).text(text);
+        if (el.wrap) $t.css({ maxHeight: box_h + "px", overflow: "hidden" });
+        $n.css({ width: box_w, height: box_h }).append($t);
+        if (el.inverse) $n.css({ background: "#000", color: "#fff", height: Math.max((el.h || 0) * s, box_h) });
+        $n.css(label_printing.rotation_css(el.rotation, box_w, box_h));
     } else if (el.type === "Line") {
         const t = Math.max((el.thickness || 2) / 8, 0.15);
         $n.css({ width: Math.max(el.w || 0, t) * s, height: Math.max(el.h || 0, t) * s, background: "#000" });
@@ -115,7 +172,8 @@ label_printing.draw_label = function ($container, layout, opts) {
     const $canvas = $('<div class="lp-label-canvas"></div>').css({ position: "relative", width: w * s, height: h * s, background: "#fff", overflow: "hidden", boxShadow: "0 1px 4px rgba(0,0,0,.2)", flex: "none" });
     (layout.elements || []).forEach(el => $canvas.append(label_printing.element_node(el, s)));
     $container.empty().append($canvas);
-    return { $canvas, px_per_mm: s };
+    // 96 CSS px per inch = 3.78 px per mm is "actual size" on a normal screen
+    return { $canvas, px_per_mm: s, percent: Math.round(s / label_printing.PX_PER_MM * 100) };
 };
 
 // Fetches the resolved layout for a saved template (by name) or an unsaved

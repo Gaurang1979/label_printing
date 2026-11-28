@@ -133,7 +133,7 @@ bench restart</pre>
         <div class="pl-panel">
           <div class="pl-label">${__('Label preview')}</div>
           <div class="pl-preview pl-main-preview"><span class="pl-card-sub">${__('Choose a label to see it here.')}</span></div>
-          <div class="pl-preview-note">${__('Shown with the chosen document\'s real values. Printer fonts differ slightly from the screen.')}</div>
+          <div class="pl-preview-note"><span class="pl-preview-scale"></span> ${__('Positions and sizes are to scale; letter shapes differ slightly from the printer\'s font.')}</div>
         </div>
         <div class="pl-panel pl-step-4"><div class="pl-empty">${__('Choose a label and a document to list what can be printed.')}</div></div>
       </div>
@@ -313,7 +313,13 @@ bench restart</pre>
         const seq = ++preview_seq;
         const layout = await label_printing.fetch_layout(template_name, source || {});
         if (seq !== preview_seq && $container.hasClass('pl-main-preview')) return;
-        label_printing.draw_label($container, layout, { max_width: max_px || 420, max_height: 300 });
+        // Aim for actual size (small labels up to 2x so they stay readable),
+        // shrinking only when the label would not fit the panel.
+        const w = flt(layout.width) || 50, h = flt(layout.height) || 30, actual = label_printing.PX_PER_MM;
+        const avail = Math.max(220, (max_px || $container.width() || 420) - 30);
+        const px_per_mm = Math.max(1, Math.min(Math.max(actual, Math.min(actual * 2, 380 / w)), avail / w, 640 / h));
+        const drawn = label_printing.draw_label($container, layout, { px_per_mm });
+        $container.closest('.pl-panel').find('.pl-preview-scale').text(__('{0} x {1} mm, shown at {2}% of actual size.', [flt(layout.width), flt(layout.height), drawn.percent]));
     }
     // source: {row_idx, serial_no} within the chosen document (optional)
     function show_main_preview(source) {
