@@ -36,8 +36,11 @@ ROTATION_DEG = {'0': 0, 'N': 0, '90': 90, 'R': 90, '180': 180, 'I': 180, '270': 
 
 
 def _barcode_data_uri(value, barcode_type='Code 128', show_text=True):
-    import barcode as barcode_lib
-    from barcode.writer import ImageWriter
+    try:
+        import barcode as barcode_lib
+        from barcode.writer import ImageWriter
+    except ImportError:
+        frappe.throw(_('PDF barcodes need the python-barcode package on the server. Run: bench setup requirements (or bench pip install python-barcode qrcode), then bench restart.'))
 
     key = BARCODE_TYPE_MAP.get(barcode_type)
     if not key:
@@ -50,7 +53,10 @@ def _barcode_data_uri(value, barcode_type='Code 128', show_text=True):
 
 
 def _qr_data_uri(value):
-    import qrcode
+    try:
+        import qrcode
+    except ImportError:
+        frappe.throw(_('PDF QR codes need the qrcode package on the server. Run: bench setup requirements (or bench pip install python-barcode qrcode), then bench restart.'))
 
     img = qrcode.make(str(value))
     buf = io.BytesIO()
@@ -61,8 +67,10 @@ def _qr_data_uri(value):
 def _image_data_uri(image_url):
     if not image_url:
         return ''
-    path = frappe.get_site_path(image_url.lstrip('/'))
-    if not os.path.exists(path):
+    from .print_api import file_path_from_url
+
+    path = file_path_from_url(image_url)
+    if not path:
         return ''
     ext = (os.path.splitext(path)[1].lstrip('.') or 'png').lower()
     with open(path, 'rb') as f:
@@ -78,8 +86,8 @@ def render_label_html(template, parent, row=None, serial_no=None):
     parts = [f'<div class="lp-label" style="position:relative;width:{width}mm;height:{height}mm;overflow:hidden;background:#fff">']
 
     for obj in sorted(template.objects, key=lambda x: x.z_index or 1):
-        value = _value(parent, row, obj.fieldname) if obj.fieldname else (obj.fixed_text or '')
-        if obj.object_type in ('DataMatrix', 'QR Code'):
+        value = _value(parent, row, obj.fieldname, serial_no) if obj.fieldname else (obj.fixed_text or '')
+        if obj.object_type in ('DataMatrix', 'QR Code') and template.source_child_table:
             value = serial_no or value
 
         style = f'position:absolute;left:{flt(obj.x_mm)}mm;top:{flt(obj.y_mm)}mm;'
@@ -146,4 +154,12 @@ def render_job_pdf(template, source, rows):
         .lp-label {{ page-break-after: always; }}
         .lp-label:last-child {{ page-break-after: auto; }}
     </style></head><body>{"".join(pages)}</body></html>'''
-    return get_pdf(html)
+    # wkhtmltopdf ignores CSS @page size and Frappe defaults to A4 with 15mm
+    # side margins, so the label size has to be passed as explicit options --
+    # otherwise every label came out as a tiny corner of an A4 page.
+    return get_pdf(html, options={
+        'page-size': 'Custom',
+        'page-width': f'{width}mm',
+        'page-height': f'{height}mm',
+        'margin-top': '0mm', 'margin-bottom': '0mm', 'margin-left': '0mm', 'margin-right': '0mm',
+    })

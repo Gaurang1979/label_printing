@@ -56,6 +56,14 @@ frappe.pages['print-label'].on_page_load = function (wrapper) {
 .pl-tab-body{display:none}.pl-tab-body.active{display:flex;flex-direction:column;gap:14px}
 </style>
 <div class="pl-wrap">
+  <div class="pl-panel" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+    <b>${__('Print to')}</b>
+    <select class="pl-output pl-doctype-select" style="width:300px">
+      <option value="zebra">${__('Zebra printer (Zebra Browser Print)')}</option>
+      <option value="pdf">${__('PDF (any normal printer)')}</option>
+    </select>
+    <span class="pl-output-status text-muted" style="font-size:12px"></span>
+  </div>
   <div class="pl-tabs">
     <button type="button" class="pl-tab-btn active" data-tab="doc">${__('Print by Document')}</button>
     <button type="button" class="pl-tab-btn" data-tab="serial">${__('Print by Serial Number')}</button>
@@ -120,6 +128,37 @@ frappe.pages['print-label'].on_page_load = function (wrapper) {
     const $r = $root;
     const api = (method, args) => new Promise((resolve, reject) => frappe.call({ method, args: args || {}, callback: r => resolve(r.message), error: reject }));
     const esc = v => frappe.utils.escape_html(String(v == null ? '' : v));
+
+    // ---- Output: Zebra (Browser Print) or PDF ----------------------------
+    // One place every Print button goes through, so both outputs behave
+    // the same and the status line reports what really happened instead
+    // of always saying "Done.".
+    const output = () => $r.find('.pl-output').val() || 'zebra';
+    async function run_print(ids, options) {
+        const fn = output() === 'pdf' ? label_printing.print_job_pdf : label_printing.print_job;
+        try {
+            return (await fn(null, ids, options)) || {};
+        } catch (e) {
+            console.error(e);
+            const message = (e && e.message) || (e && e.responseJSON && e.responseJSON.exception) || '';
+            if (message) frappe.msgprint({ title: __('Printing failed'), indicator: 'red', message: esc(message) });
+            return { error: message || 'error' };
+        }
+    }
+    const outcome_text = res => (res && res.error) ? __('Not printed - see the message.') : __('Done.');
+    async function check_agent() {
+        const $s = $r.find('.pl-output-status');
+        if (output() !== 'zebra') return $s.text('');
+        $s.text(__('Checking Zebra Browser Print...'));
+        try {
+            const devices = await label_printing.browser_print.list_devices();
+            $s.css('color', '').text(devices.length ? __('Zebra Browser Print is running: {0}', [devices.map(d => d.name).join(', ')]) : __('Zebra Browser Print is running, but no printer was found.'));
+        } catch (e) {
+            $s.css('color', 'var(--red-600,#c0392b)').text(e.message);
+        }
+    }
+    $r.find('.pl-output').on('change', check_agent);
+    check_agent();
 
     let state = { doctype: null, template: null, doc_name: null, doc_title: null, filters: [], filter_fields: [] };
 
@@ -353,18 +392,21 @@ frappe.pages['print-label'].on_page_load = function (wrapper) {
         async function print_groups(group_ids_map, reprint, reason, copies) {
             copies = Math.max(1, cint(copies) || 1);
             const $status = $panel.find('.pl-print-status2, .pl-print-status-one');
-            for (const gidx of Object.keys(group_ids_map)) {
+            let res = {};
+            outer: for (const gidx of Object.keys(group_ids_map)) {
                 const group = groups[gidx];
                 for (let c = 0; c < copies; c++) {
                     $status.text(__('Printing {0}...', [group.item_code || group.row.idx]));
-                    await label_printing.print_job(null, group_ids_map[gidx], {
+                    res = await run_print(group_ids_map[gidx], {
                         source_doctype: state.doctype, source_name: state.doc_name, row: group.row,
                         child_table: state.template.source_child_table, template: state.template.name,
                         printer: state.template.printer, reprint, reprint_reason: reason,
                     });
+                    if (res.error) break outer; // don't keep creating jobs against a printer that isn't working
                 }
             }
-            $status.text(__('Done.'));
+            $status.text(outcome_text(res));
+            return res;
         }
 
         // ---- Mode: All Items (bulk, grouped, select-all-by-default) --------
@@ -522,8 +564,9 @@ frappe.pages['print-label'].on_page_load = function (wrapper) {
                 if (!selected_ids.length) return frappe.msgprint(__('Select at least one serial number.'));
                 const copies = $detail.find('.pl-one-copies').val();
                 $(this).prop('disabled', true);
-                await print_groups({ [gidx]: selected_ids }, reprint, reason, copies);
+                const res = await print_groups({ [gidx]: selected_ids }, reprint, reason, copies);
                 $(this).prop('disabled', false);
+                if (res && res.error) return;
                 // Deliberately do not reload/reset the whole step here -- the
                 // point is to let the user immediately pick the next row from
                 // the same dropdown and repeat, per the described workflow.
@@ -563,12 +606,12 @@ frappe.pages['print-label'].on_page_load = function (wrapper) {
             if (reprint && !reason) return frappe.msgprint(__('Enter a reason for the reprint.'));
             const ids = n === 1 ? [state.doc_name] : Array.from({ length: n }, (_, i) => `${state.doc_name}-${i + 1}`);
             const $status = $panel.find('.pl-print-status, .pl-print-status2').text(__('Printing...'));
-            await label_printing.print_job(null, ids, {
+            const res = await run_print(ids, {
                 source_doctype: state.doctype, source_name: state.doc_name,
                 template: state.template.name, printer: state.template.printer,
                 reprint, reprint_reason: reason,
             });
-            $status.text(__('Done.'));
+            $status.text(outcome_text(res));
         }
         $panel.find('.pl-print-one').on('click', () => do_print(1));
         $panel.find('.pl-print-doc').on('click', () => do_print(Math.max(1, cint($panel.find('.pl-copies').val()) || 1)));
@@ -682,11 +725,12 @@ frappe.pages['print-label'].on_page_load = function (wrapper) {
             catch (e) { source = null; }
             if (!source) { skipped++; continue; }
             $status.text(__('Printing {0}...', [serial_no]));
-            await label_printing.print_job(null, [serial_no], {
+            const res = await run_print([serial_no], {
                 source_doctype: source.source_doctype, source_name: source.source_name,
                 template: source.template, printer: source.printer,
                 reprint: true, reprint_reason: reason,
             });
+            if (res.error) { $status.text(outcome_text(res)); return; }
         }
         $status.text(skipped ? __('Done. {0} serial(s) had no print history and were skipped.', [skipped]) : __('Done.'));
     });
@@ -694,5 +738,29 @@ frappe.pages['print-label'].on_page_load = function (wrapper) {
     // ---- Quick Reprint (kept accessible from the By Serial Number tab) ----
     // Handled inline above via Print by Serial Number's reprint flow.
 
-    load_doctypes();
+    // Opened from a document's Labels button (see label_printing.js):
+    // jump straight to that DocType + template + document.
+    wrapper.pl_preselect = async function (opts) {
+        if (!opts || !opts.doctype) return;
+        await doctypes_loaded;
+        const $select = $r.find('.pl-doctype-select');
+        if (!$select.find('option').filter(function () { return this.value === opts.doctype; }).length) return;
+        $select.val(opts.doctype);
+        state.doctype = opts.doctype;
+        reset_after_doctype();
+        set_step_enabled('.pl-step-2', true);
+        await load_templates();
+        if (opts.template) $r.find('.pl-template-cards .pl-card').filter(function () { return $(this).attr('data-name') === opts.template; }).trigger('click');
+        if (opts.doc_name) await select_document(opts.doc_name, null);
+    };
+
+    const doctypes_loaded = load_doctypes();
+};
+
+frappe.pages['print-label'].on_page_show = function (wrapper) {
+    const opts = frappe.route_options;
+    if (opts && opts.doctype && wrapper.pl_preselect) {
+        frappe.route_options = null;
+        wrapper.pl_preselect(opts);
+    }
 };

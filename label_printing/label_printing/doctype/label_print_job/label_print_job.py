@@ -12,12 +12,11 @@ class LabelPrintJob(Document):
         if self.reprint and not self.reprint_reason:
             frappe.throw("Reprint reason is required for a reprint job.")
 
-    def on_submit(self):
-        self.queue_pending_items()
-
-    def queue_pending_items(self):
+    def before_submit(self):
+        # Set here (not via self.save() inside on_submit, which re-saved an
+        # already-submitted document and tripped Frappe's update-after-submit
+        # validation).
         for row in self.items or []:
             if not row.status:
                 row.status = "Pending"
         self.status = "Queued"
-        self.save(ignore_permissions=True)

@@ -62,9 +62,9 @@ To add labels to a new DocType (e.g. Delivery Note for shipping labels), no code
 1. Create a **Label Template**, set **Parent ERPNext DocType**, optionally a **Label Data / Child DocType** (leave blank for a document-level label), design it, set a **Print Button Label** (e.g. "Print Shipping Label"), and set Status to Active.
 2. Open that DocType's form — the button appears automatically under a **Labels** group.
 
-Row/serial templates also add a small **Print** button inside the relevant grid row, and a document-level template asks how many labels to print (useful for multi-carton shipments, printing `{doc name}-1`, `{doc name}-2`, ... as separate label identities).
+A row/serial template opens the Print Label tool for that document, and a document-level template asks how many labels to print (useful for multi-carton shipments, printing `{doc name}-1`, `{doc name}-2`, ... as separate label identities).
 
-A **Reprint / Damaged Label** button appears next to the Print buttons on any DocType that has an active template, and always on **Serial No**. It looks up exactly which template, version and printer produced the original label and reprints it against a required reason, recorded in **Label Print Log**.
+Reprints are done from the same dialog (tick **This is a reprint** and give a reason) or from the **Print Label** tool's *Print by Serial Number* tab, and are recorded in **Label Print Log**.
 
 ## Installation / update
 
@@ -73,12 +73,34 @@ cd ~/frappe-bench/apps/label_printing
 git pull origin main
 
 cd ~/frappe-bench
+bench setup requirements          # installs python-barcode / qrcode (needed for PDF output)
 bench --site erp.sundaramtech.com migrate
 bench --site erp.sundaramtech.com clear-cache
-bench build
+bench build --app label_printing
 bench restart
 ```
 
-## Browser Print
+After updating, hard-refresh the browser (Ctrl+Shift+R) so the new JavaScript is loaded.
 
-Zebra Browser Print must be installed and running on the workstation that has access to the Zebra printer. The ERPNext server does not need direct USB access to the printer.
+## Printing: Zebra or PDF
+
+Every print action offers two outputs:
+
+- **Zebra printer (Zebra Browser Print)** - ZPL is sent from the browser to the Zebra Browser Print application on the workstation.
+- **PDF (any normal printer)** - one page per label at the exact label size. DataMatrix, PDF417 and Aztec objects are Zebra-only.
+
+### Zebra Browser Print checklist
+
+Zebra Browser Print must be installed and running on the workstation that has access to the Zebra printer. The ERPNext server does not need access to the printer. The app talks to the Browser Print service directly (`http://127.0.0.1:9100` / `https://127.0.0.1:9101`); Zebra's JavaScript SDK is not required.
+
+1. Install and start **Zebra Browser Print** on the workstation and add the printer in it.
+2. Because the ERP site is served over https: open `https://127.0.0.1:9101/ssl_support` once in the browser and accept the certificate. If the browser asks whether the site may access devices on the local network, allow it.
+3. Open **Manage Printer -> Diagnostics -> Discover Printers** and choose the printer (this saves its exact Browser Print name), then **Diagnostics -> Test Print**. A test label proves the whole chain independent of any template.
+4. The **Print Label** page shows whether Browser Print is reachable next to the *Print to* selector.
+
+## Shipping labels from Delivery Note
+
+1. Create a **Label Template**: Parent ERPNext DocType = `Delivery Note`, leave **Label Data / Child DocType** blank (one label per document), set the label size, **Print Button Label** = `Print Shipping Label`, design it, set Status = **Active**.
+2. Open any saved Delivery Note: **Labels -> Print Shipping Label**. Enter the number of labels (cartons) and choose Zebra or PDF.
+
+The same works for any DocType. A template with a child DocType (per item / per serial) opens the Print Label tool with the document already selected.

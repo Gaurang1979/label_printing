@@ -23,7 +23,7 @@ def datamatrix(x,y,value,width=10,rotation="0",scale=5,dpi=203):
 
 def qr(x,y,value,width=10,rotation="0",magnification=4,dpi=203):
     rotation={"N":"N","0":"N","R":"R","90":"R","I":"I","180":"I","B":"B","270":"B"}.get(str(rotation),"N")
-    return f"^FO{mm_to_dots(x,dpi)},{mm_to_dots(y,dpi)}^BQN,{rotation},{max(1,int(magnification))}^FDLA,{esc(value)}^FS"
+    return f"^FO{mm_to_dots(x,dpi)},{mm_to_dots(y,dpi)}^BQN,2,{min(10,max(1,int(magnification)))}^FDLA,{esc(value)}^FS"
 
 
 def barcode(x,y,value,barcode_type="Code 128",height=12,rotation="0",show_text=True,dpi=203):
@@ -39,7 +39,8 @@ def barcode(x,y,value,barcode_type="Code 128",height=12,rotation="0",show_text=T
       "UPC-E":f"^B9{r},{h},{'Y' if show_text else 'N'},N",
       "Codabar":f"^BK{r},N,{h},{'Y' if show_text else 'N'},N",
       "GS1-128":f"^BC{r},{h},{'Y' if show_text else 'N'},N,N",
-      "GS1 DataBar":f"^BR{r},{h},{'Y' if show_text else 'N'},N,N"
+      "ITF":f"^B2{r},{h},{'Y' if show_text else 'N'},N,N",
+      "GS1 DataBar":f"^BR{r},1,2,2,{h}"
     }
     command=commands.get(barcode_type,commands["Code 128"])
     return f"^FO{mm_to_dots(x,dpi)},{mm_to_dots(y,dpi)}{command}^FD{esc(value)}^FS"
@@ -72,12 +73,14 @@ def label_start(width_mm,height_mm,dpi=203,printer=None):
     commands=["^XA",f"^PW{mm_to_dots(width_mm,dpi)}",f"^LL{mm_to_dots(height_mm,dpi)}"]
     if printer:
         commands.append(f"^LH{int(printer.label_home_x or 0)},{int(printer.label_home_y or 0)}")
-        if printer.darkness is not None: commands.append(f"^MD{int(printer.darkness)}")
+        # ~SD sets absolute darkness (00-30). ^MD, used here before, is a
+        # RELATIVE adjustment added on top of the printer's own setting.
+        if printer.darkness is not None: commands.append(f"~SD{min(30,max(0,int(printer.darkness))):02d}")
         if printer.print_speed: commands.append(f"^PR{int(printer.print_speed)}")
-        if printer.tear_offset: commands.append(f"~TA{int(printer.tear_offset)}")
+        if printer.tear_offset: commands.append("~TA{}{:03d}".format("-" if int(printer.tear_offset)<0 else "", min(120,abs(int(printer.tear_offset)))))
         if printer.horizontal_offset: commands.append(f"^LS{int(printer.horizontal_offset)}")
         if printer.vertical_offset: commands.append(f"^LT{int(printer.vertical_offset)}")
-        if printer.codepage: commands.append(f"^CI{esc(printer.codepage)}")
+        if printer.codepage not in (None, ""): commands.append(f"^CI{esc(printer.codepage)}")
     return "".join(commands)
 
 

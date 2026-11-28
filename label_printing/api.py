@@ -2,6 +2,14 @@ import frappe
 from frappe import _
 
 
+APP_ROLES = {'Label Printing User', 'Label Printing Manager', 'Label Printing Administrator', 'System Manager'}
+
+
+def has_app_permission():
+    """Who sees Label Printing on the Apps screen / app switcher."""
+    return frappe.session.user == 'Administrator' or bool(APP_ROLES.intersection(frappe.get_roles()))
+
+
 def _get_location_printer(branch=None, warehouse=None):
     """Resolve the enabled, default-for-location printer for a branch/warehouse.
 

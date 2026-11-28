@@ -35,7 +35,7 @@ label_printing.print_job = async function(frm,serials,options={}) {
     }
 
     const job=await new Promise((resolve,reject)=>frappe.call({method:"label_printing.print_api.create_print_job",args:{source_doctype,source_name,template,printer,serials,child_table:options.child_table||null,child_row_idx:row?row.idx:null,reprint:!!options.reprint,reprint_reason:options.reprint_reason||null},callback:r=>r.message?resolve(r.message):reject(new Error(__("Unable to create print job."))),error:reject}));
-    frappe.show_alert({message:__("Print Job {0} created",[job]),indicator:"green"});await label_printing.execute_job_by_name(job);return job;
+    const outcome=await label_printing.execute_job_by_name(job);return Object.assign({job},outcome||{});
 };
 
 // Sends every Pending/Failed/Paused item in a job through Zebra Browser
@@ -45,30 +45,79 @@ label_printing.print_job = async function(frm,serials,options={}) {
 // re-printed duplicates; the next call (from the same Print button on the
 // Print Label page, or "Print / Resume" on the job itself) simply
 // continues from there.
+//
+// Resolves to {printed, failed, error}. Never leaves the caller hanging:
+// every failure path (agent not running, printer not found, send error)
+// is reported to the user and the promise still resolves.
 label_printing.execute_job_by_name = async function(job_name, frm=null) {
-    if (!label_printing.browser_print.available()) {
-        return frappe.msgprint(__("Zebra Browser Print is not detected. Install/start it on this workstation."));
-    }
+    const bp = label_printing.browser_print;
+    const result = {printed: 0, failed: 0, error: null};
+    const fail = (title, message) => {
+        result.error = message;
+        frappe.msgprint({title, indicator: "red", message: frappe.utils.escape_html(message)});
+        return result;
+    };
+
     const job = await frappe.call({method:"frappe.client.get", args:{doctype:"Label Print Job", name:job_name}}).then(r=>r.message);
-    if (!job) return;
+    if (!job) return fail(__("Label Print Job"), __("Print Job {0} could not be loaded.", [job_name]));
+    const rows = (job.items || []).filter(r => ["Pending","Failed","Paused"].includes(r.status));
+    if (!rows.length) { frappe.show_alert({message:__("Nothing left to print in {0}.", [job.name]), indicator:"blue"}); return result; }
+
     const printer = await frappe.call({method:"label_printing.api.get_printer", args:{printer:job.printer}}).then(r=>r.message);
-    return new Promise(resolve => label_printing.browser_print.init(async () => {
-        const rows = (job.items || []).filter(r => ["Pending","Failed","Paused"].includes(r.status));
-        for (const row of rows) {
-            try {
-                const zpl = await frappe.call({method:"label_printing.print_api.get_label_zpl", args:{job:job.name, serial_no:row.serial_no}}).then(r=>r.message);
-                await new Promise((res,rej) => label_printing.browser_print.sendToConfiguredPrinter(printer.browser_print_name, zpl, err => err ? rej(err) : res()));
-                await frappe.call({method:"label_printing.print_api.mark_printed", args:{job:job.name, serial_no:row.serial_no}});
-            } catch (e) {
-                await frappe.call({method:"label_printing.print_api.mark_failed", args:{job:job.name, serial_no:row.serial_no, error_message:String(e)}});
-                frappe.msgprint(__("Printing stopped at serial {0}. Fix the printer and try again (or use Print / Resume on Label Print Job {1}) to continue with what's left.",[row.serial_no, job.name]));
+
+    // Find the device BEFORE touching any label, so "Browser Print isn't
+    // running" / "printer name is wrong" is one clear message and leaves
+    // the job untouched (still resumable) rather than marking labels failed.
+    let device;
+    try {
+        device = await bp.resolve_device(printer);
+    } catch (e) {
+        return fail(__("Cannot reach the label printer"), __("{0} Print Job {1} was kept; use Print / Resume on it once this is fixed.", [(e && e.message) || String(e), job.name]));
+    }
+
+    for (const row of rows) {
+        let sent = false;
+        try {
+            const zpl = await frappe.call({method:"label_printing.print_api.get_label_zpl", args:{job:job.name, serial_no:row.serial_no, row_name:row.name}}).then(r=>r.message);
+            await bp.send(device, zpl);
+            sent = true;
+            await frappe.call({method:"label_printing.print_api.mark_printed", args:{job:job.name, serial_no:row.serial_no, row_name:row.name}});
+            result.printed++;
+        } catch (e) {
+            const message = (e && e.message) || String(e);
+            if (sent) {
+                // The label physically printed; only the bookkeeping failed.
+                // Don't mark it failed (that would reprint it on resume).
+                result.printed++;
+                fail(__("Label printed, but could not be recorded"), __("Label {0} was sent to the printer, but updating Print Job {1} failed: {2}", [row.serial_no, job.name, message]));
                 break;
             }
+            result.failed++;
+            try {
+                await frappe.call({method:"label_printing.print_api.mark_failed", args:{job:job.name, serial_no:row.serial_no, row_name:row.name, error_message:message}});
+            } catch (e2) { console.error(e2); }
+            fail(__("Printing stopped"), __("Printing stopped at {0}: {1} Fix the printer and try again (or use Print / Resume on Label Print Job {2}) to continue with what's left.", [row.serial_no, message, job.name]));
+            break;
         }
-        if (frm) await frm.reload_doc();
-        else frappe.show_alert({message:__("Label print job processed"),indicator:"green"});
-        resolve();
-    }));
+    }
+    if (frm) await frm.reload_doc();
+    else if (!result.error) frappe.show_alert({message:__("{0} label(s) sent to {1}", [result.printed, device.name || job.printer]), indicator:"green"});
+    return result;
+};
+
+// Sends one small test label straight to a Manage Printer's device. Used by
+// Manage Printer > Diagnostics > Test Print to prove the whole chain
+// (browser -> Zebra Browser Print -> printer) independent of any template.
+label_printing.test_print = async function(printer) {
+    const bp = label_printing.browser_print;
+    try {
+        const device = await bp.resolve_device(printer);
+        const stamp = frappe.datetime.now_datetime();
+        await bp.send(device, `^XA^FO30,30^A0N,36,36^FDLabel Printing test^FS^FO30,80^A0N,24,24^FD${String(printer.printer_name || printer.name || "").replace(/[\^~]/g, " ")}^FS^FO30,115^A0N,24,24^FD${stamp}^FS^XZ`);
+        frappe.msgprint({title:__("Test Print"), indicator:"green", message:__("Test label sent to {0}.", [frappe.utils.escape_html(device.name || device.uid || "")])});
+    } catch (e) {
+        frappe.msgprint({title:__("Test Print failed"), indicator:"red", message:frappe.utils.escape_html((e && e.message) || String(e))});
+    }
 };
 
 // PDF equivalent of print_job -- same signature, same job creation/resume
@@ -99,43 +148,77 @@ label_printing.print_job_pdf = async function(frm,serials,options={}) {
     }
 
     const job=await new Promise((resolve,reject)=>frappe.call({method:"label_printing.print_api.create_print_job",args:{source_doctype,source_name,template,printer,serials,child_table:options.child_table||null,child_row_idx:row?row.idx:null,reprint:!!options.reprint,reprint_reason:options.reprint_reason||null},callback:r=>r.message?resolve(r.message):reject(new Error(__("Unable to create print job."))),error:reject}));
-    frappe.show_alert({message:__("Print Job {0} created",[job]),indicator:"green"});await label_printing.execute_job_pdf_by_name(job);return job;
+    const outcome=await label_printing.execute_job_pdf_by_name(job);return Object.assign({job},outcome||{});
 };
 
-// Opens a PDF (one page per pending label, sized to the template) in a new
-// tab for printing on any normal printer. There is no callback confirming
-// a browser print dialog actually completed, so -- unlike the Zebra path,
-// which marks each label printed only once BrowserPrint's own send()
-// callback succeeds -- this asks the user to confirm, then marks every
-// label in the PDF printed (or failed) via the same mark_printed /
-// mark_failed calls the Zebra path uses, so job status/history stay
-// identical either way.
+// Renders a PDF (one page per pending label, sized to the template) for
+// printing on any normal printer. The PDF is fetched first, so a server
+// error (unsupported object type, missing barcode library, ...) is shown
+// as a readable message instead of a broken tab, and it is opened from a
+// real click on "Open PDF" so popup blockers don't swallow it. There is no
+// callback confirming a browser print dialog actually completed, so --
+// unlike the Zebra path -- the user confirms, and then every label in the
+// PDF is marked printed via the same mark_printed call the Zebra path uses.
 label_printing.execute_job_pdf_by_name = async function(job_name, frm=null) {
+    const result = {printed: 0, failed: 0, error: null};
     const job = await frappe.call({method:"frappe.client.get", args:{doctype:"Label Print Job", name:job_name}}).then(r=>r.message);
-    if (!job) return;
+    if (!job) return result;
     const rows = (job.items || []).filter(r => ["Pending","Failed","Paused"].includes(r.status));
-    if (!rows.length) return frappe.msgprint(__("There are no pending labels."));
+    if (!rows.length) { frappe.msgprint(__("There are no pending labels.")); return result; }
 
-    window.open(`/api/method/label_printing.print_api.get_job_pdf?job=${encodeURIComponent(job_name)}`, "_blank");
+    let url;
+    try {
+        const res = await fetch(`/api/method/label_printing.print_api.get_job_pdf?job=${encodeURIComponent(job_name)}`, {credentials:"same-origin", headers:{"X-Frappe-CSRF-Token": frappe.csrf_token || ""}});
+        const type = res.headers.get("Content-Type") || "";
+        if (!res.ok || !type.includes("pdf")) {
+            let message = `HTTP ${res.status}`;
+            try {
+                const data = await res.json();
+                const msgs = JSON.parse(data._server_messages || "[]").map(m => { try { return JSON.parse(m).message; } catch (e) { return m; } });
+                message = msgs.join("\n") || data.exception || message;
+            } catch (e) { /* keep the HTTP status */ }
+            throw new Error(message);
+        }
+        url = URL.createObjectURL(await res.blob());
+    } catch (e) {
+        result.error = (e && e.message) || String(e);
+        frappe.msgprint({title:__("Could not create the label PDF"), indicator:"red", message:result.error});
+        return result;
+    }
 
-    const printed = await new Promise(resolve => frappe.confirm(
-        __("A PDF with {0} label(s) opened in a new tab. Once you've printed it, mark these labels as printed?", [rows.length]),
-        () => resolve(true), () => resolve(false)
-    ));
-    for (const row of rows) {
-        await frappe.call({
-            method: printed ? "label_printing.print_api.mark_printed" : "label_printing.print_api.mark_failed",
-            args: printed ? {job: job_name, serial_no: row.serial_no} : {job: job_name, serial_no: row.serial_no, error_message: __("PDF print not confirmed by user")},
+    const printed = await new Promise(resolve => {
+        let answered = false;
+        const d = new frappe.ui.Dialog({
+            title: __("Print labels as PDF"),
+            fields: [{fieldtype:"HTML", fieldname:"body", options:`<p>${__("{0} label(s) are ready, one per page at the exact label size.", [rows.length])}</p>
+                <p><a class="btn btn-default btn-sm" href="${url}" target="_blank" rel="noopener">${__("Open PDF")}</a></p>
+                <p class="text-muted">${__("In the print dialog choose the label paper size and 100% / Actual size (no scaling). Once it has printed, mark the labels as printed.")}</p>`}],
+            primary_action_label: __("Mark as Printed"),
+            primary_action() { answered = true; d.hide(); resolve(true); },
+            secondary_action_label: __("Not Printed"),
+            secondary_action() { answered = true; d.hide(); resolve(false); },
         });
+        d.onhide = () => { if (!answered) resolve(false); };
+        d.show();
+        window.open(url, "_blank"); // best effort; the button above is the reliable path
+    });
+    if (printed) {
+        for (const row of rows) {
+            try {
+                await frappe.call({method:"label_printing.print_api.mark_printed", args:{job:job_name, serial_no:row.serial_no, row_name:row.name}});
+                result.printed++;
+            } catch (e) { result.error = (e && e.message) || String(e); break; }
+        }
     }
     if (frm) await frm.reload_doc();
-    frappe.show_alert({message: printed ? __("Labels marked as printed") : __("Left as pending -- use Print / Resume or Print (PDF) again"), indicator: printed ? "green" : "orange"});
+    frappe.show_alert({message: printed ? __("Labels marked as printed") : __("Left as pending -- open Label Print Job {0} to print it later", [job_name]), indicator: printed ? "green" : "orange"});
+    return result;
 };
 
 label_printing.preview_pending = async function(frm) {
     const row = (frm.doc.items || []).find(r => ["Pending","Failed","Paused"].includes(r.status));
     if (!row) return frappe.msgprint(__("There are no pending labels."));
-    const r = await frappe.call({method:"label_printing.print_api.get_label_zpl", args:{job:frm.doc.name, serial_no:row.serial_no}});
+    const r = await frappe.call({method:"label_printing.print_api.get_label_zpl", args:{job:frm.doc.name, serial_no:row.serial_no, row_name:row.name}});
     const d = new frappe.ui.Dialog({title:__("ZPL Preview - {0}",[row.serial_no]), fields:[{fieldname:"zpl",fieldtype:"Code",options:"Text",read_only:1}], primary_action_label:__("Close"), primary_action(){d.hide();}});
     d.set_value("zpl", r.message || ""); d.show();
 };
@@ -184,3 +267,71 @@ label_printing.resolve_row_identities = async function(row, parent_name) {
     if (!row) return [];
     return [`${parent_name || row.parent || ''}-${row.idx}`.replace(/^-/, '')];
 };
+
+// ---- Print buttons on every document form --------------------------------
+// Any DocType with at least one Active Label Template gets a "Labels"
+// button group on its form (e.g. "Print Shipping Label" on Delivery Note)
+// -- purely data-driven from Label Template, no per-DocType code.
+//  - Document-level template (no child DocType): asks how many labels and
+//    where to print, then prints straight from the form.
+//  - Per-row / per-serial template: opens the Print Label tool with this
+//    document and template already chosen, to pick rows / serials.
+label_printing._button_cache = {};
+label_printing.LABEL_DOCTYPES = ["Label Template", "Label Template Object", "Manage Printer", "Label Print Job", "Label Print Job Item", "Label Print Log"];
+
+label_printing.get_print_buttons = function(doctype) {
+    if (!label_printing._button_cache[doctype]) {
+        label_printing._button_cache[doctype] = frappe.call({method:"label_printing.api.get_print_buttons", args:{doctype}})
+            .then(r => r.message || [], () => []);
+    }
+    return label_printing._button_cache[doctype];
+};
+
+label_printing.print_document_label = function(frm, template) {
+    const d = new frappe.ui.Dialog({
+        title: template.print_button_label || template.name,
+        fields: [
+            {fieldname:"copies", fieldtype:"Int", label:__("Number of Labels"), default:1, reqd:1, description:__("e.g. one per carton / pallet")},
+            {fieldname:"output", fieldtype:"Select", label:__("Print to"), options:[{value:"zebra", label:__("Zebra printer (Zebra Browser Print)")}, {value:"pdf", label:__("PDF (any normal printer)")}], default:"zebra", reqd:1},
+            {fieldname:"reprint", fieldtype:"Check", label:__("This is a reprint (damaged label)")},
+            {fieldname:"reprint_reason", fieldtype:"Data", label:__("Reprint Reason"), depends_on:"eval:doc.reprint", mandatory_depends_on:"eval:doc.reprint"},
+        ],
+        primary_action_label: __("Print"),
+        async primary_action(values) {
+            d.hide();
+            const n = Math.max(1, cint(values.copies) || 1);
+            const ids = n === 1 ? [frm.doc.name] : Array.from({length:n}, (_, i) => `${frm.doc.name}-${i + 1}`);
+            const fn = values.output === "pdf" ? label_printing.print_job_pdf : label_printing.print_job;
+            await fn(null, ids, {
+                source_doctype: frm.doctype, source_name: frm.doc.name,
+                template: template.name, printer: template.printer,
+                reprint: !!values.reprint, reprint_reason: values.reprint_reason || null,
+            });
+        },
+    });
+    d.show();
+};
+
+label_printing.add_form_buttons = async function(frm) {
+    if (!frm || !frm.doctype || frm.is_new() || frm.meta.istable || label_printing.LABEL_DOCTYPES.includes(frm.doctype)) return;
+    const docname = frm.doc.name;
+    const templates = await label_printing.get_print_buttons(frm.doctype);
+    if (!templates.length || !frm.doc || frm.doc.name !== docname || frm.is_new()) return;
+    templates.forEach(t => {
+        frm.add_custom_button(t.print_button_label || t.name, () => {
+            if (frm.is_dirty()) return frappe.msgprint(__("Save the document before printing labels."));
+            if (t.source_child_table) {
+                frappe.route_options = {doctype: frm.doctype, template: t.name, doc_name: frm.doc.name};
+                frappe.set_route("print-label");
+            } else {
+                label_printing.print_document_label(frm, t);
+            }
+        }, __("Labels"));
+    });
+};
+
+$(document).on("form-refresh", (e, frm) => {
+    label_printing.add_form_buttons(frm).catch(err => console.error(err));
+});
+// A template being saved / activated changes which forms get buttons.
+frappe.ui.form.on("Label Template", {after_save() { label_printing._button_cache = {}; }});
