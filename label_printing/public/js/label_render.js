@@ -64,7 +64,7 @@ label_printing.module_pixels = function (canvas, two_d) {
 // a barcode from its data and module width, not from the designer's box:
 // 1D codes use 2-dot modules (0.25 mm at 203 dpi); 2D codes use the
 // object's scale as dots per module. `px_per_mm` converts to screen.
-label_printing.draw_barcode = function (node, el, px_per_mm) {
+label_printing.draw_barcode = function (node, el, px_per_mm, on_size) {
     const two_d = label_printing.BWIP_2D[el.type];
     const bcid = two_d || label_printing.BWIP_TYPES[el.barcode_type] || "code128";
     const fail = message => {
@@ -78,7 +78,12 @@ label_printing.draw_barcode = function (node, el, px_per_mm) {
         const canvas = document.createElement("canvas");
         const draw_scale = 3;
         try {
-            lib.toCanvas(canvas, { bcid, text: String(el.value), scale: draw_scale, includetext: false, height: 10 });
+            // `height` sets the bar height of a 1D barcode. It must NOT be given
+            // for a 2D code: there it forces the symbol's height and leaves the
+            // width alone, which drew QR and DataMatrix codes stretched sideways.
+            const options = { bcid, text: String(el.value), scale: draw_scale, includetext: false };
+            if (!two_d) options.height = 10;
+            lib.toCanvas(canvas, options);
         } catch (e) {
             if (bcid === "databaromni") {
                 try { lib.toCanvas(canvas, { bcid: "code128", text: String(el.value), scale: draw_scale, includetext: false, height: 10 }); }
@@ -106,6 +111,8 @@ label_printing.draw_barcode = function (node, el, px_per_mm) {
         $(canvas).css({ width, height, display: "block", imageRendering: "pixelated" });
         $(node).empty().css({ width, border: "", padding: "", background: "" }).append(canvas);
         $(node).css(label_printing.rotation_css(el.rotation, width, height));
+        // tell the caller the size the code really prints at (the designer frames it with this)
+        if (on_size) on_size({ width_mm: width / px_per_mm, height_mm: height / px_per_mm });
         if (!two_d && el.show_text) {
             $(node).append($('<div style="text-align:center;font-family:Arial,sans-serif;color:#000;white-space:nowrap;line-height:1.15"></div>').css({ fontSize: Math.max(6, 2.4 * px_per_mm) + "px" }).text(el.value));
         }
@@ -159,7 +166,7 @@ label_printing.rotation_css = function (rotation, w, h) {
 };
 
 // One element as a positioned DOM node. Coordinates in mm * px_per_mm.
-label_printing.element_node = function (el, px_per_mm) {
+label_printing.element_node = function (el, px_per_mm, on_size) {
     const s = px_per_mm;
     const $n = $('<div class="lp-el"></div>').toggleClass("lp-part", !!el.part).attr("data-i", el.i).css({ position: "absolute", left: el.x * s, top: el.y * s, color: "#000", boxSizing: "border-box" });
 
@@ -197,7 +204,7 @@ label_printing.element_node = function (el, px_per_mm) {
         if (el.image_url) $n.append($("<img>").attr("src", el.image_url).css({ maxWidth: "100%", maxHeight: "100%", filter: "grayscale(1) contrast(1.6)" }));
         else $n.css({ border: "1px dashed #888", fontSize: "10px", color: "#666" }).text(__("Image / Logo"));
     } else {
-        label_printing.draw_barcode($n.get(0), el, s);
+        label_printing.draw_barcode($n.get(0), el, s, on_size);
     }
     return $n;
 };
