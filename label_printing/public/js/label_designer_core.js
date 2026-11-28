@@ -137,6 +137,7 @@ label_printing.mount_designer = function ($container, opts) {
     <button class="btn btn-xs btn-default lp-snap on">${__('Snap')}</button>
     <button class="btn btn-xs btn-default lp-zoom-out">−</button><span class="lp-zoom">100%</span><button class="btn btn-xs btn-default lp-zoom-in">+</button>
     <button class="btn btn-xs btn-default lp-fit">${__('Fit')}</button>
+    <button class="btn btn-xs btn-default lp-actual" title="${__('Actual size on a normal screen')}">1:1</button>
     <span class="lp-grow"></span>
     <span class="lp-status"></span>
     <div class="lp-sample">
@@ -200,7 +201,7 @@ label_printing.mount_designer = function ($container, opts) {
             sample = saved && saved.name ? saved : null;
         } catch (e) { sample = null; }
         $r.find('.lp-sample-input').val(sample ? sample.name : '').attr('placeholder', doc.source_doctype ? __('Preview with a {0}...', [__(doc.source_doctype)]) : __('Preview with a document...'));
-        return Promise.resolve(opts.get_fields ? opts.get_fields() : []).then(result => { fields = result || []; render(); request_preview(0); });
+        return Promise.resolve(opts.get_fields ? opts.get_fields() : []).then(result => { fields = result || []; render(); show_zoom(); request_preview(0); });
     }
 
     // ---- server-resolved preview -----------------------------------------------
@@ -458,7 +459,11 @@ label_printing.mount_designer = function ($container, opts) {
     $r.find('.lp-redo').on('click', do_redo);
     $r.find('.lp-grid-btn').on('click', function () { grid = !grid; $(this).toggleClass('on', grid); render(true); });
     $r.find('.lp-snap').on('click', function () { snap = !snap; $(this).toggleClass('on', snap); });
-    const set_zoom = z => { zoom = Math.max(.4, Math.min(3, z)); $r.find('.lp-zoom').text(Math.round(zoom * 100) + '%'); render(true); };
+    // the percentage shown is the label's size on screen relative to its real size
+    const show_zoom = () => $r.find('.lp-zoom').text(Math.round(scale() / label_printing.PX_PER_MM * 100) + '%').attr('title', __('Size on screen compared with the real label'));
+    const base_scale = () => Math.max(1.5, Math.min(9, 620 / Math.max(1, label_w())));
+    const set_zoom = z => { zoom = Math.max(.2, Math.min(4, z)); show_zoom(); render(true); };
+    $r.find('.lp-actual').on('click', () => set_zoom(label_printing.PX_PER_MM / base_scale()));
     $r.find('.lp-zoom-in').on('click', () => set_zoom(zoom + .15));
     $r.find('.lp-zoom-out').on('click', () => set_zoom(zoom - .15));
     $r.find('.lp-fit').on('click', () => {
